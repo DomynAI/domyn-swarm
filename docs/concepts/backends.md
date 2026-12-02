@@ -47,15 +47,12 @@ Owns the processes that call the endpoint.
 | `wait(handle, stream_logs=True)` | Block until completion and return a `JobStatus` |
 | `cancel(handle)` | Stop a running job |
 | `probe(handle)` | Report a `JobProbe`, which is how `job status --refresh` works |
-| `default_python(cfg)` | Interpreter to run the job with |
-| `default_image(cfg)` | Container image, where the platform uses one |
-| `default_resources(cfg)` | Platform resource request |
-| `default_env(cfg)` | Environment the job needs |
+| `job_defaults(cfg)` | Return the interpreter, image, resources, and environment for a job |
 
-The four `default_*` methods keep platform details out of the submission path.
-The caller does not need to know that Slurm uses a `venv_path` and Lepton uses a
-Docker image. `DefaultComputeMixin` supplies the common implementations. Most
-backends can use its `probe` unchanged.
+`job_defaults` takes the swarm configuration and returns one `JobDefaults`
+record. Slurm uses a virtual environment when configured, and Lepton supplies a
+container image. `DefaultComputeMixin` supplies defaults for both
+`job_defaults` and `probe`.
 
 ## How the two platforms satisfy them
 

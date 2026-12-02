@@ -2,51 +2,40 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import importlib.util
-from types import SimpleNamespace
 
 import pytest
 
 from domyn_swarm.config.lepton import LeptonConfig
 from domyn_swarm.config.slurm import SlurmConfig, SlurmEndpointConfig
-
-
-class SlurmCfgCtx:
-    def __init__(self):
-        self.replicas = 2
-        self.nodes = 1
-        self.gpus_per_replica = 1
-        self.gpus_per_node = 4
-        self.replicas_per_node = 2
-
-    def model_dump(self, *, include=None, exclude_none=False):
-        data = {
-            "replicas": self.replicas,
-            "nodes": self.nodes,
-            "gpus_per_replica": self.gpus_per_replica,
-            "gpus_per_node": self.gpus_per_node,
-            "replicas_per_node": self.replicas_per_node,
-        }
-        if include is not None:
-            data = {k: v for k, v in data.items() if k in include}
-        if exclude_none:
-            data = {k: v for k, v in data.items() if v is not None}
-        return data
+from domyn_swarm.config.swarm import DomynLLMSwarmConfig
+from domyn_swarm.deploy.plans import build_plan
 
 
 def test_slurm_plan_output_consistency():
-    cfg = SlurmConfig(
+    backend = SlurmConfig(
+        type="slurm",
         partition="debug",
         account="acct",
         qos="normal",
         endpoint=SlurmEndpointConfig(nginx_image="nginx:latest"),
     )
-    plan = cfg.build(SlurmCfgCtx())
+    cfg = DomynLLMSwarmConfig.model_construct(
+        backend=backend,
+        replicas=2,
+        image="/path/to/vllm.sif",
+        nodes=1,
+        gpus_per_node=4,
+        gpus_per_replica=1,
+        replicas_per_node=2,
+        env={"EXAMPLE": "shared"},
+    )
+    plan = build_plan(cfg)
 
     assert plan.platform == "slurm"
     assert isinstance(plan.serving_spec, dict)
     assert isinstance(plan.job_resources, dict)
     assert isinstance(plan.extras, dict)
-    assert isinstance(plan.shared_env, dict)
+    assert plan.shared_env == {"EXAMPLE": "shared"}
     assert plan.serving_spec["replicas"] == 2
     assert plan.serving_spec["gpus_per_replica"] == 1
 
@@ -55,16 +44,17 @@ def test_slurm_plan_output_consistency():
     importlib.util.find_spec("leptonai") is None, reason="leptonai does not support Python 3.14"
 )
 def test_lepton_plan_output_consistency():
-    cfg_ctx = SimpleNamespace(
+    backend = LeptonConfig(type="lepton", workspace_id="ws-123")
+    cfg = DomynLLMSwarmConfig.model_construct(
+        backend=backend,
         replicas=1,
-        image=None,
+        image="",
         model="mistral",
         port=8000,
         gpus_per_replica=1,
         args="",
     )
-    cfg = LeptonConfig(type="lepton", workspace_id="ws-123")
-    plan = cfg.build(cfg_ctx)
+    plan = build_plan(cfg)
 
     assert plan.platform == "lepton"
     assert isinstance(plan.serving_spec, dict)
@@ -72,3 +62,4 @@ def test_lepton_plan_output_consistency():
     assert isinstance(plan.extras, dict)
     assert isinstance(plan.shared_env, dict)
     assert plan.extras.get("workspace_id") == "ws-123"
+    assert plan.image == backend.job.image

@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from .helpers import get_free_port, wait_for_port
+from ..helpers import get_free_port, wait_for_port
 
 pytestmark = pytest.mark.integration
 

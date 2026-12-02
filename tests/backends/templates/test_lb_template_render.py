@@ -1,7 +1,6 @@
 # SPDX-FileCopyrightText: 2025-2026 Domyn
 # SPDX-License-Identifier: Apache-2.0
 
-# tests/backends/test_lb_template_render.py
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -9,7 +8,7 @@ import jinja2
 
 from domyn_swarm.config.router import NginxRouter
 
-TEMPLATES = Path(__file__).resolve().parents[2] / "src" / "domyn_swarm" / "templates"
+TEMPLATES = Path(__file__).resolve().parents[3] / "src" / "domyn_swarm" / "templates"
 
 
 def _env() -> jinja2.Environment:

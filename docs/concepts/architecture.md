@@ -64,10 +64,10 @@ The compute side provides:
 `probe`
 : report a `JobProbe` for a handle, which is how status refresh works
 
-Compute backends also supply `default_python`, `default_image`,
-`default_resources`, and `default_env`. A job submission does not need to name
-values that the platform can infer. `DefaultComputeMixin` provides common
-implementations.
+`job_defaults`
+: return the interpreter, image, resources, and environment for a job
+
+`DefaultComputeMixin` provides common defaults for `job_defaults` and `probe`.
 
 Both are `Protocol` definitions rather than base classes. A backend satisfies
 them through its methods. See

@@ -12,11 +12,11 @@ import textwrap
 import jinja2
 import pytest
 
-from .helpers import get_free_port
+from ..helpers import get_free_port
 
 pytestmark = pytest.mark.integration
 
-TEMPLATES = Path(__file__).resolve().parents[2] / "src" / "domyn_swarm" / "templates"
+TEMPLATES = Path(__file__).resolve().parents[3] / "src" / "domyn_swarm" / "templates"
 
 
 def _collector_helpers() -> str:
@@ -55,7 +55,7 @@ def _driver_preamble(tmp_path: Path, port: int) -> str:
 def _real_collector_cmd(tmp_path: Path) -> str:
     return f"""
         collector_cmd() {{
-            "{sys.executable}" -m domyn_swarm.runtime.collector \\
+            exec "{sys.executable}" -m domyn_swarm.runtime.collector \\
               --db "{tmp_path}/watchdog.db" \\
               --host 127.0.0.1 \\
               --port "$COLLECTOR_PORT" \\
@@ -100,6 +100,7 @@ def test_gate_passes_once_the_collector_is_listening(tmp_path):
         collector_start_or_die
         echo GATE-OK
         kill "$COLLECTOR_PID"
+        wait "$COLLECTOR_PID" || true
         """,
     )
     assert proc.returncode == 0, proc.stderr

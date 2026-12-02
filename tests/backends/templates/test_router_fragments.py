@@ -21,7 +21,7 @@ from domyn_swarm.config.router import THUNDERAGENT_POLICY, RamjetRouter, VllmRou
 from domyn_swarm.config.swarm import DomynLLMSwarmConfig
 from domyn_swarm.runtime import watchdog_args
 
-TPL_DIR = Path(__file__).resolve().parents[2] / "src" / "domyn_swarm" / "templates"
+TPL_DIR = Path(__file__).resolve().parents[3] / "src" / "domyn_swarm" / "templates"
 
 
 def _env() -> jinja2.Environment:

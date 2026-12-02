@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-_SCRIPT = Path(__file__).resolve().parents[1] / ".github" / "scripts" / "coverage_badge.py"
+_SCRIPT = Path(__file__).resolve().parents[2] / ".github" / "scripts" / "coverage_badge.py"
 
 
 def _load():
