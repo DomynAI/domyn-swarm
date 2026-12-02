@@ -3,7 +3,7 @@
 
 from collections.abc import Mapping, Sequence
 import contextlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import shlex
 import subprocess
 import time
@@ -27,7 +27,13 @@ from domyn_swarm.backends.slurm.compute_helpers import (
 from domyn_swarm.backends.slurm.srun_builder import SrunCommandBuilder
 from domyn_swarm.config.swarm import DomynLLMSwarmConfig
 from domyn_swarm.helpers.logger import setup_logger
-from domyn_swarm.platform.protocols import DefaultComputeMixin, JobHandle, JobProbe, JobStatus
+from domyn_swarm.platform.protocols import (
+    DefaultComputeMixin,
+    JobDefaults,
+    JobHandle,
+    JobProbe,
+    JobStatus,
+)
 
 if TYPE_CHECKING:
     from domyn_swarm.config.slurm import SlurmConfig
@@ -252,24 +258,18 @@ class SlurmComputeBackend(DefaultComputeMixin):  # type: ignore[misc]
         handle.status = JobStatus.CANCELLED
         handle.meta["cancelled_at"] = time.time()
 
-    def default_python(self, cfg: "DomynLLMSwarmConfig") -> str:
-        if self.cfg.venv_path and self.cfg.venv_path.is_dir():
-            return str(self.cfg.venv_path / "bin" / "python")
-        return super().default_python(cfg)
-
-    def default_resources(self, cfg):
-        """Return the job-step resources used when the caller sets none.
-
-        With ``require_allocated_node`` the step runs in the caller's own
-        allocation, so it takes all of that allocation's memory (``--mem=0``)
-        and leaves the CPU count to ``srun``, which reads
-        ``SLURM_CPUS_PER_TASK`` from the allocation. Otherwise the step runs
-        in the load-balancer allocation and is sized like the driver job.
-        """
+    def job_defaults(self, cfg: "DomynLLMSwarmConfig") -> JobDefaults:
+        defaults = super().job_defaults(cfg)
+        venv = self.cfg.venv_path
+        python = str(venv / "bin" / "python") if venv and venv.is_dir() else defaults.python
         endpoint = self.cfg.endpoint
-        if endpoint.require_allocated_node:
-            return {"mem": "0"}
-        return {"cpus_per_task": endpoint.cpus_per_task, "mem": endpoint.mem}
+        # An in-allocation step takes all memory and inherits the allocation's CPU count.
+        resources = (
+            {"mem": "0"}
+            if endpoint.require_allocated_node
+            else {"cpus_per_task": endpoint.cpus_per_task, "mem": endpoint.mem}
+        )
+        return replace(defaults, python=python, resources=resources)
 
 
 def _extract_log_paths(cmd: Sequence[str]) -> dict[str, str]:

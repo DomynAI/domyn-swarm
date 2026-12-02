@@ -809,37 +809,26 @@ class DomynLLMSwarm(BaseModel):
     def _compose_runtime(self, extra_env: dict | None = None):
         """Build interpreter/image/resources/env in one place."""
         self._deployment.ensure_ready()
-        compute = self._require_compute_backend()
-        python_interpreter = compute.default_python(self.cfg)
-        image = (
-            self._plan.image
-            if self._plan and self._plan.image
-            else compute.default_image(self.cfg.backend)
-        )
-        resources = self._merge_resources(
-            compute.default_resources(self.cfg.backend),
-            self._plan.job_resources if self._plan else None,
-            None,
-        )
+        defaults = self._require_compute_backend().job_defaults(self.cfg)
+        plan = self._plan
+        image = plan.image or defaults.image
+        resources = self._merge_resources(defaults.resources, plan.job_resources, None)
 
         env = {
             "ENDPOINT": self.endpoint,
             "MODEL": self.model,
         }
-        if self._plan and self._plan.shared_env:
-            env.update(self._plan.shared_env)
+        env.update(plan.shared_env)
         # Global backend env from config
         if getattr(self.cfg, "backend", None) and getattr(self.cfg.backend, "env", None):
             env.update(self.cfg.backend.env)  # type: ignore[attr-defined]
         # Backend-specific overrides
-        overrides = compute.default_env(self.cfg)
-        if overrides:
-            env.update(overrides)
+        env.update(defaults.env)
         # Call-site extras
         if extra_env:
             env.update(extra_env)
 
-        return str(python_interpreter), image, resources, env
+        return str(defaults.python), image, resources, env
 
     @staticmethod
     def _merge_resources(

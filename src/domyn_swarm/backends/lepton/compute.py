@@ -7,7 +7,14 @@ from dataclasses import dataclass
 
 from domyn_swarm.config.lepton import LeptonConfig
 from domyn_swarm.config.settings import get_settings
-from domyn_swarm.platform.protocols import DefaultComputeMixin, JobHandle, JobProbe, JobStatus
+from domyn_swarm.config.swarm import DomynLLMSwarmConfig
+from domyn_swarm.platform.protocols import (
+    DefaultComputeMixin,
+    JobDefaults,
+    JobHandle,
+    JobProbe,
+    JobStatus,
+)
 from domyn_swarm.utils.imports import _require_lepton, make_lepton_client
 
 
@@ -146,13 +153,9 @@ class LeptonComputeBackend(DefaultComputeMixin):  # type: ignore[misc]
         with contextlib.suppress(Exception):
             client.job.delete(handle.id)
 
-    def default_python(self, cfg) -> str:
-        return "python"
-
-    def default_image(self, cfg: LeptonConfig) -> str | None:
-        return cfg.job.image
-
-    def default_resources(self, cfg: LeptonConfig) -> dict | None:
+    def job_defaults(self, cfg: DomynLLMSwarmConfig) -> JobDefaults:
+        backend = cfg.backend
+        assert isinstance(backend, LeptonConfig)
         _require_lepton()
         from leptonai.api.v1.types.affinity import (
             LeptonResourceAffinity,
@@ -160,18 +163,17 @@ class LeptonComputeBackend(DefaultComputeMixin):  # type: ignore[misc]
         from leptonai.api.v1.types.job import LeptonJobUserSpec
 
         affinity = LeptonResourceAffinity(
-            allowed_dedicated_node_groups=cfg.job.allowed_dedicated_node_groups,
-            allowed_nodes_in_node_group=cfg.job.allowed_nodes or None,
+            allowed_dedicated_node_groups=backend.job.allowed_dedicated_node_groups,
+            allowed_nodes_in_node_group=backend.job.allowed_nodes or None,
         )
         spec = LeptonJobUserSpec(
             affinity=affinity,
-            resource_shape=cfg.job.resource_shape or cfg.endpoint.resource_shape,
+            resource_shape=backend.job.resource_shape or backend.endpoint.resource_shape,
             completions=1,
             parallelism=1,
-            mounts=cfg.job.mounts,
-            image_pull_secrets=cfg.job.image_pull_secrets,
+            mounts=backend.job.mounts,
+            image_pull_secrets=backend.job.image_pull_secrets,
         )
-        return spec.model_dump(by_alias=True)
-
-    def default_env(self, cfg) -> dict[str, str]:
-        return {}
+        return JobDefaults(
+            python="python", image=backend.job.image, resources=spec.model_dump(by_alias=True)
+        )

@@ -13,6 +13,7 @@ import domyn_swarm.core.swarm as mod
 from domyn_swarm.core.swarm import DomynLLMSwarm
 from domyn_swarm.deploy.deployment import Deployment
 from domyn_swarm.platform.protocols import (
+    JobDefaults,
     JobHandle,
     JobProbe,
     JobStatus,
@@ -108,27 +109,13 @@ class FakeDeployment:
 
 
 class FakeComputeBackend:
-    def __init__(self):
-        self.default_python_called = 0
-        self.default_image_called = 0
-        self.default_resources_called = 0
-        self.default_env_called = 0
+    def __init__(self, resources=None):
+        self.resources = resources if resources is not None else {"shape": "gpu.1x"}
 
-    def default_python(self, cfg):
-        self.default_python_called += 1
-        return "python"
-
-    def default_image(self, cfg):
-        self.default_image_called += 1
-        return "repo/image:tag"
-
-    def default_resources(self, cfg):
-        self.default_resources_called += 1
-        return {"shape": "gpu.1x"}
-
-    def default_env(self, cfg):
-        self.default_env_called += 1
-        return {"A": "B"}
+    def job_defaults(self, cfg):
+        return JobDefaults(
+            python="python", image="repo/image:tag", resources=self.resources, env={"A": "B"}
+        )
 
 
 def fake_plan(platform="lepton", compute_factory=None):
@@ -320,7 +307,7 @@ def test_submit_job_builds_command_env_and_calls_run(cfg_stub, monkeypatch):
     assert env["ENDPOINT"] == swarm.endpoint
     assert env["MODEL"] == cfg_stub.model
     assert env["X"] == "Y"  # from cfg.backend.env
-    assert env["A"] == "B"  # from compute.default_env
+    assert env["A"] == "B"  # from compute.job_defaults
 
 
 def test_submit_job_merges_resources_from_defaults_plan_and_overrides(cfg_stub):
@@ -336,9 +323,7 @@ def test_submit_job_merges_resources_from_defaults_plan_and_overrides(cfg_stub):
             return {}
 
     dep = swarm._deployment  # type: ignore[attr-defined]
-    compute = FakeComputeBackend()
-    compute.default_resources = lambda cfg: {"shape": "gpu.1x", "cpu": 2}
-    dep.compute = compute
+    dep.compute = FakeComputeBackend(resources={"shape": "gpu.1x", "cpu": 2})
 
     swarm._plan.job_resources = {"shape": "gpu.2x", "mem": "10G"}  # type: ignore[attr-defined]
 
@@ -563,9 +548,7 @@ def test_submit_script_job_resources_override_defaults(cfg_stub, tmp_path):
     script.write_text("print('ok')\n")
 
     dep = swarm._deployment  # type: ignore[attr-defined]
-    compute = FakeComputeBackend()
-    compute.default_resources = lambda cfg: {"mem": "0", "cpus_per_task": 4}
-    dep.compute = compute
+    dep.compute = FakeComputeBackend(resources={"mem": "0", "cpus_per_task": 4})
 
     swarm.submit_script(script_path=script, detach=False, job_resources={"mem": "64G"})
 

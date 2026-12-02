@@ -3,6 +3,7 @@
 
 from pathlib import Path
 import shlex
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -54,10 +55,6 @@ def patch_builder(monkeypatch):
 
 def _mk_cfg(venv_path=None):
     return SimpleNamespace(venv_path=venv_path)
-
-
-def _mk_swarm_cfg():
-    return SimpleNamespace(backend=_mk_cfg())
 
 
 def test_create_step_id_fifo_uses_swarm_jobs_dir(tmp_path, monkeypatch):
@@ -247,24 +244,17 @@ def test_default_python_uses_venv_when_dir_exists(tmp_path: Path):
     venv_dir = tmp_path / "venv"
     venv_dir.mkdir()
     # It only checks is_dir(); we don't need to create bin/python file
-    cfg = _mk_cfg(venv_path=venv_dir)
+    cfg = _mk_endpoint_cfg(require_allocated_node=False, venv_path=venv_dir)
 
     be = SlurmComputeBackend(cfg=cfg, lb_jobid=1, lb_node="n")
-    out = be.default_python(_mk_swarm_cfg())
+    out = be.job_defaults(None).python
     assert out == str(venv_dir / "bin" / "python")
 
 
-def test_default_python_falls_back_to_mixin(monkeypatch):
-    monkeypatch.setattr(
-        mod.DefaultComputeMixin,
-        "default_python",
-        lambda self, cfg: "SENTINEL_PY",
-        raising=False,
-    )
-
-    cfg = _mk_cfg(venv_path=None)
+def test_default_python_falls_back_to_current_interpreter():
+    cfg = _mk_endpoint_cfg(require_allocated_node=False)
     be = SlurmComputeBackend(cfg=cfg, lb_jobid=1, lb_node="n")
-    assert be.default_python(cfg) == "SENTINEL_PY"
+    assert be.job_defaults(None).python == sys.executable
 
 
 def test_probe_with_external_id_uses_slurm_probe(monkeypatch):
@@ -358,25 +348,25 @@ def test_cancel_then_wait_returns_cancelled(monkeypatch):
     assert status is JobStatus.CANCELLED
 
 
-def _mk_endpoint_cfg(*, require_allocated_node: bool):
+def _mk_endpoint_cfg(*, require_allocated_node: bool, venv_path=None):
     endpoint = SimpleNamespace(
         mem="16GB", cpus_per_task=32, require_allocated_node=require_allocated_node
     )
-    return SimpleNamespace(venv_path=None, endpoint=endpoint)
+    return SimpleNamespace(venv_path=venv_path, endpoint=endpoint)
 
 
 def test_default_resources_uses_endpoint_values():
     cfg = _mk_endpoint_cfg(require_allocated_node=False)
     be = SlurmComputeBackend(cfg=cfg, lb_jobid=1, lb_node="n1")
 
-    assert be.default_resources(cfg) == {"cpus_per_task": 32, "mem": "16GB"}
+    assert be.job_defaults(None).resources == {"cpus_per_task": 32, "mem": "16GB"}
 
 
 def test_default_resources_take_whole_allocation_when_required():
     cfg = _mk_endpoint_cfg(require_allocated_node=True)
     be = SlurmComputeBackend(cfg=cfg, lb_jobid=1, lb_node="n1")
 
-    assert be.default_resources(cfg) == {"mem": "0"}
+    assert be.job_defaults(None).resources == {"mem": "0"}
 
 
 @pytest.mark.parametrize(

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from domyn_swarm.backends.lepton.compute import LeptonComputeBackend
+from domyn_swarm.config.lepton import LeptonConfig, LeptonEndpointConfig, LeptonJobConfig
 from domyn_swarm.platform.protocols import JobStatus
 
 deployment_types = pytest.importorskip(
@@ -86,8 +87,10 @@ def backend(monkeypatch, mock_job_api) -> LeptonComputeBackend:
 @pytest.fixture
 def sample_config():
     """Sample configuration object for testing."""
-    return SimpleNamespace(
-        job=SimpleNamespace(
+    return LeptonConfig(
+        type="lepton",
+        workspace_id="workspace",
+        job=LeptonJobConfig.model_construct(
             image="igeniusai/domyn-swarm:latest",
             allowed_dedicated_node_groups=["group-a"],
             allowed_nodes=["node-1", "node-2"],
@@ -95,7 +98,7 @@ def sample_config():
             mounts=None,
             image_pull_secrets=None,
         ),
-        endpoint=SimpleNamespace(resource_shape="gpu.4xh200", image_pull_secrets=None),
+        endpoint=LeptonEndpointConfig(resource_shape="gpu.4xh200"),
     )
 
 
@@ -266,30 +269,14 @@ class TestJobCancellation:
         backend.cancel(SimpleNamespace(id="job-err"))
 
 
-# ------------------------------
-# Default configuration tests
-# ------------------------------
-class TestDefaultConfiguration:
-    """Tests for default configuration methods."""
+def test_job_defaults_use_job_image_and_endpoint_resource_shape(backend, sample_config):
+    defaults = backend.job_defaults(SimpleNamespace(backend=sample_config))
 
-    def test_default_python_returns_python_executable(self, backend):
-        """Test that default_python() returns the correct Python executable."""
-        assert backend.default_python(cfg=None) == "python"
-
-    def test_default_image_uses_config_image(self, sample_config):
-        """Test that default_image() uses the image from configuration."""
-        backend = LeptonComputeBackend()
-        assert backend.default_image(sample_config) == "igeniusai/domyn-swarm:latest"
-
-    def test_default_resources_builds_valid_spec(self, sample_config):
-        """Test that default_resources() builds a valid resource specification."""
-        backend = LeptonComputeBackend()
-        resource_dict = backend.default_resources(sample_config)
-
-        # Validate by creating the actual spec object
-        spec = LeptonJobUserSpec.model_validate(resource_dict)
-        assert spec.resource_shape == "gpu.4xh200"  # Falls back to endpoint config
-        assert spec.completions == 1
-        assert spec.parallelism == 1
-        assert spec.affinity.allowed_dedicated_node_groups == ["group-a"]
-        assert spec.affinity.allowed_nodes_in_node_group == ["node-1", "node-2"]
+    assert defaults.python == "python"
+    assert defaults.image == "igeniusai/domyn-swarm:latest"
+    spec = LeptonJobUserSpec.model_validate(defaults.resources)
+    assert spec.resource_shape == "gpu.4xh200"  # Falls back to endpoint config
+    assert spec.completions == 1
+    assert spec.parallelism == 1
+    assert spec.affinity.allowed_dedicated_node_groups == ["group-a"]
+    assert spec.affinity.allowed_nodes_in_node_group == ["node-1", "node-2"]
