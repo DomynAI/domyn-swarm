@@ -7,8 +7,8 @@ from unittest.mock import ANY, MagicMock, patch
 import jinja2
 import pytest
 
-from domyn_swarm.backends.serving import slurm_driver as slurm_driver_mod
-from domyn_swarm.backends.serving.slurm_driver import SlurmDriver
+from domyn_swarm.backends.slurm import driver as slurm_driver_mod
+from domyn_swarm.backends.slurm.driver import SlurmDriver
 from domyn_swarm.config.router import VllmRouter
 from domyn_swarm.config.slurm import (
     SlurmConfig,
@@ -44,8 +44,8 @@ def slurm_driver(dummy_config):
     return SlurmDriver(cfg=dummy_config)
 
 
-@patch("domyn_swarm.backends.serving.slurm_driver.subprocess.check_output")
-@patch("domyn_swarm.backends.serving.slurm_driver.jinja2.Environment.get_template")
+@patch("domyn_swarm.backends.slurm.driver.subprocess.check_output")
+@patch("domyn_swarm.backends.slurm.driver.jinja2.Environment.get_template")
 def test_submit_replicas(mock_get_template, mock_check_output, slurm_driver, tmp_path):
     mock_template = MagicMock()
     mock_template.render.return_value = "#!/bin/bash\necho test"
@@ -58,8 +58,8 @@ def test_submit_replicas(mock_get_template, mock_check_output, slurm_driver, tmp
     mock_check_output.assert_called()
 
 
-@patch("domyn_swarm.backends.serving.slurm_driver.subprocess.check_output")
-@patch("domyn_swarm.backends.serving.slurm_driver.jinja2.Environment.get_template")
+@patch("domyn_swarm.backends.slurm.driver.subprocess.check_output")
+@patch("domyn_swarm.backends.slurm.driver.jinja2.Environment.get_template")
 def test_submit_endpoint(mock_get_template, mock_check_output, slurm_driver, tmp_path):
     mock_template = MagicMock()
     mock_template.render.return_value = "#!/bin/bash\necho lb"
@@ -135,14 +135,14 @@ def test_lb_template_uses_configured_collector_port(dummy_config):
     assert 'COLLECTOR_PORT="${COLLECTOR_PORT:-9200}"' in _render_lb(dummy_config)
 
 
-@patch("domyn_swarm.backends.serving.slurm_driver.subprocess.check_output")
+@patch("domyn_swarm.backends.slurm.driver.subprocess.check_output")
 def test_get_node_from_jobid(mock_check_output, slurm_driver):
     mock_check_output.side_effect = ["nodespec\n", "node001\nnode002\n"]
     node = slurm_driver.get_node_from_jobid(11111)
     assert node == "node001"
 
 
-@patch("domyn_swarm.backends.serving.slurm_driver.subprocess.check_output")
+@patch("domyn_swarm.backends.slurm.driver.subprocess.check_output")
 def test_submit_endpoint_writes_static_server_conf(mock_check_output, slurm_driver, tmp_path):
     mock_check_output.return_value = "55555"
     swarm_dir = tmp_path / "swarms" / "s1"
@@ -153,8 +153,8 @@ def test_submit_endpoint_writes_static_server_conf(mock_check_output, slurm_driv
     assert "proxy_pass http://llm;" in server_conf.read_text()
 
 
-@patch("domyn_swarm.backends.serving.slurm_driver.subprocess.check_output")
-@patch("domyn_swarm.backends.serving.slurm_driver.jinja2.Environment.get_template")
+@patch("domyn_swarm.backends.slurm.driver.subprocess.check_output")
+@patch("domyn_swarm.backends.slurm.driver.jinja2.Environment.get_template")
 def test_consistent_hash_logs_warning(
     mock_get_template, mock_check_output, dummy_config, tmp_path, caplog, monkeypatch
 ):

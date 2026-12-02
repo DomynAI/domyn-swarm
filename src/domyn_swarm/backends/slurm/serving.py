@@ -8,9 +8,8 @@ import subprocess
 import requests
 from requests import RequestException
 
-from domyn_swarm.backends.compute.slurm_helpers import _cancel_slurm
-from domyn_swarm.backends.serving.slurm_driver import SlurmDriver, endpoint_job_file
-from domyn_swarm.backends.serving.slurm_readiness import (
+from domyn_swarm.backends.slurm.driver import SlurmDriver, endpoint_job_file
+from domyn_swarm.backends.slurm.readiness import (
     SLURM_BAD_STATES,
     SLURM_WAIT_STATES,
     SlurmReadiness,
@@ -115,9 +114,9 @@ class SlurmServingBackend(ServingBackend):  # type: ignore[misc]
         jobid = handle.meta.get("jobid")
         lb_jobid = handle.meta.get("lb_jobid")
         if jobid:
-            _cancel_slurm(str(jobid))
+            self.driver.cancel(str(jobid))
         if lb_jobid and lb_jobid != jobid:
-            _cancel_slurm(str(lb_jobid))
+            self.driver.cancel(str(lb_jobid))
 
     def ensure_ready(self, handle: ServingHandle | None):
         """Ensure the current serving handle is ready, or raise if not."""

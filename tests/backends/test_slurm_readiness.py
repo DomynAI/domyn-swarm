@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 # SUT
-from domyn_swarm.backends.serving.slurm_readiness import SlurmReadiness
+from domyn_swarm.backends.slurm.readiness import SlurmReadiness
 from domyn_swarm.platform.protocols import ServingHandle
 
 # ---------- Fakes ----------
@@ -99,7 +99,7 @@ def test_wait_ready_happy_path(monkeypatch):
 
     # Patch HTTP probe to capture the URL
     called = {}
-    import domyn_swarm.backends.serving.slurm_readiness as mod
+    import domyn_swarm.backends.slurm.readiness as mod
 
     def fake_probe(url, timeout_s, token, poll_interval_s, on_tick):
         called["url"] = url
@@ -129,7 +129,7 @@ def test_wait_ready_uses_existing_lb_node_no_driver_lookup(monkeypatch):
         driver=driver, endpoint_port=8000, poll_interval_s=0.01, console=console
     )
 
-    import domyn_swarm.backends.serving.slurm_readiness as mod
+    import domyn_swarm.backends.slurm.readiness as mod
 
     monkeypatch.setattr(mod, "wait_http_200", lambda *a, **k: None)
     patch_sleep_fast(monkeypatch)
@@ -193,7 +193,7 @@ def test_watchdog_probe_includes_replica_row_hint(monkeypatch):
         swarm_name="swarm-1",
     )
 
-    import domyn_swarm.backends.serving.slurm_readiness as mod
+    import domyn_swarm.backends.slurm.readiness as mod
 
     summary = mod.SwarmReplicaSummary(
         total=2,

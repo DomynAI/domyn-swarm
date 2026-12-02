@@ -7,10 +7,10 @@ from types import SimpleNamespace
 
 import pytest
 
-import domyn_swarm.backends.compute.slurm as mod
-from domyn_swarm.backends.compute.slurm import SlurmComputeBackend
-import domyn_swarm.backends.compute.slurm_helpers as helpers
-from domyn_swarm.backends.serving.srun_builder import SrunCommandBuilder
+import domyn_swarm.backends.slurm.compute as mod
+from domyn_swarm.backends.slurm.compute import SlurmComputeBackend
+import domyn_swarm.backends.slurm.compute_helpers as helpers
+from domyn_swarm.backends.slurm.srun_builder import SrunCommandBuilder
 from domyn_swarm.platform.protocols import JobProbe, JobStatus
 
 

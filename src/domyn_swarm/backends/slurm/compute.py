@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from rich import print as rprint
 from rich.syntax import Syntax
 
-from domyn_swarm.backends.compute.slurm_helpers import (
+from domyn_swarm.backends.slurm.compute_helpers import (
     _build_step_log_paths,
     _build_step_name,
     _cancel_slurm,
@@ -24,7 +24,7 @@ from domyn_swarm.backends.compute.slurm_helpers import (
     _wait_for_slurm_with_log_stream,
     _wrap_with_step_echo,
 )
-from domyn_swarm.backends.serving.srun_builder import SrunCommandBuilder
+from domyn_swarm.backends.slurm.srun_builder import SrunCommandBuilder
 from domyn_swarm.config.swarm import DomynLLMSwarmConfig
 from domyn_swarm.helpers.logger import setup_logger
 from domyn_swarm.platform.protocols import DefaultComputeMixin, JobHandle, JobProbe, JobStatus

@@ -10,30 +10,6 @@ from domyn_swarm.deploy.deployment import Deployment
 from domyn_swarm.platform.protocols import ServingPhase
 
 
-@pytest.fixture
-def cfg_stub():
-    # What the deployment plan should look like for the test
-    serving_spec = {"replicas": 1, "resource_shape": "gpu.4xh200"}
-    plan = SimpleNamespace(
-        name_hint="lepton-ws",
-        serving_spec=serving_spec,
-        serving=object(),  # placeholders; the test wires its own FakeDeployment
-        compute=object(),
-        extras={"workspace_id": "ws-123"},
-        platform="lepton",
-    )
-
-    class CfgStub:
-        # Used as timeout in __enter__()
-        wait_endpoint_s = 60
-
-        # Called by make_swarm() to fetch the plan
-        def get_deployment_plan(self):
-            return plan
-
-    return CfgStub()
-
-
 def test_run_forwards_all_arguments_to_compute_with_extras(mocker):
     serving = mocker.Mock()
     compute = mocker.Mock()

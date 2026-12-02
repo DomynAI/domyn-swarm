@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from domyn_swarm.backends.serving.lepton import LeptonServingBackend
+from domyn_swarm.backends.lepton.serving import LeptonServingBackend
 from domyn_swarm.platform.protocols import ServingHandle, ServingPhase
 
 pytestmark = pytest.mark.skipif(
@@ -120,7 +120,7 @@ def mock_backend(monkeypatch) -> LeptonServingBackend:
     # Apply patches
     monkeypatch.setattr(backend, "_client", lambda: fake_client)
 
-    import domyn_swarm.backends.serving.lepton as lepton_module
+    import domyn_swarm.backends.lepton.serving as lepton_module
 
     monkeypatch.setattr(lepton_module, "get_env_var_by_name", lambda envs, name: "test-secret")
     monkeypatch.setattr(
@@ -196,7 +196,7 @@ def test_create_or_update_uses_defaults_when_env_and_token_missing(monkeypatch):
 
     monkeypatch.setattr(backend, "_client", lambda: FakeLeptonClient(deployment_api, secret_api))
 
-    import domyn_swarm.backends.serving.lepton as lepton_module
+    import domyn_swarm.backends.lepton.serving as lepton_module
 
     monkeypatch.setattr(lepton_module, "get_env_var_by_name", lambda envs, name: None)
     monkeypatch.setattr(lepton_module, "sanitize_tokens_in_deployment", lambda deployed: deployed)
@@ -367,7 +367,7 @@ def test_status_running_when_ready_and_http_ok(mock_backend, monkeypatch, mocker
     # Fake client already returns state="Ready" and url="http://test.com" via mock_backend fixture
 
     # Patch requests.get to return 200 OK
-    import domyn_swarm.backends.serving.lepton as lepton_module
+    import domyn_swarm.backends.lepton.serving as lepton_module
 
     get_mock = mocker.Mock(return_value=SimpleNamespace(status_code=200))
     monkeypatch.setattr(lepton_module, "requests", SimpleNamespace(get=get_mock))
@@ -392,7 +392,7 @@ def test_status_initializing_when_ready_but_http_down(mock_backend, monkeypatch,
     # Ready at the platform level, but HTTP probe fails
     import requests
 
-    import domyn_swarm.backends.serving.lepton as lepton_module
+    import domyn_swarm.backends.lepton.serving as lepton_module
 
     get_mock = mocker.Mock(side_effect=requests.RequestException("boom"))
     monkeypatch.setattr(lepton_module, "requests", SimpleNamespace(get=get_mock))
@@ -412,7 +412,7 @@ def test_status_pending_when_creating_state(mock_backend, monkeypatch, mocker):
     mock_backend._deployment_api.ready_after_calls = 100  # first get() returns "Creating"
 
     # Even if HTTP would be OK, status() should stop at PENDING for non-Ready state
-    import domyn_swarm.backends.serving.lepton as lepton_module
+    import domyn_swarm.backends.lepton.serving as lepton_module
 
     get_mock = mocker.Mock(return_value=SimpleNamespace(status_code=200))
     monkeypatch.setattr(lepton_module, "requests", SimpleNamespace(get=get_mock))

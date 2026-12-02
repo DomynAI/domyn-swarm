@@ -3,7 +3,7 @@
 
 import types
 
-from domyn_swarm.backends.serving.slurm_driver import SlurmDriver
+from domyn_swarm.backends.slurm.driver import SlurmDriver
 
 
 def test_get_job_state_prefers_squeue(monkeypatch):

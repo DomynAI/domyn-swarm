@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from domyn_swarm.backends.serving.srun_builder import SrunCommandBuilder
+from domyn_swarm.backends.slurm.srun_builder import SrunCommandBuilder
 
 
 def _fake_cfg(mem="32GB", cpus=8):

@@ -77,7 +77,7 @@ base class.
 
 Each backend must still implement readiness, log retrieval, identifier mapping,
 and cancellation. It also needs a configuration model with a `type`
-discriminator. See `backends/serving/` and `backends/compute/` for examples.
+discriminator. See `backends/slurm/` and `backends/lepton/` for examples.
 
 For method sets, handle contracts, registration, and platform-specific features,
 see

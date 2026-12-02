@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 
 from domyn_swarm.platform.protocols import ComputeBackend, ServingBackend, ServingHandle
 
@@ -49,6 +49,37 @@ class DeploymentPlan:
     compute_factory: Callable[[ServingHandle], ComputeBackend] | None = None
     handle_validator: Callable[[ServingHandle], None] | None = None
 
+    def __post_init__(self) -> None:
+        if self.serving_spec is None:
+            self.serving_spec = {}
+        if self.job_resources is None:
+            self.job_resources = {}
+        if self.extras is None:
+            self.extras = {}
+        if self.shared_env is None:
+            self.shared_env = {}
+
+    def with_swarm_defaults(
+        self, env: dict[str, str] | None, job_image: str | None
+    ) -> "DeploymentPlan":
+        """Apply swarm environment overrides and use the job image as a fallback."""
+        return replace(
+            self,
+            shared_env=self.shared_env | (env or {}),
+            image=self.image if self.image is not None else job_image,
+        )
+
+    def context(self, swarm_dir: Path, default_timeout_s: int) -> DeploymentContext:
+        """Create the deployment context for a specific swarm directory."""
+        return DeploymentContext(
+            serving_spec=dict(self.serving_spec, swarm_directory=swarm_dir),
+            job_resources=self.job_resources,
+            extras=self.extras | {"swarm_directory": str(swarm_dir)},
+            timeout_s=self.timeout_s or default_timeout_s,
+            shared_env=self.shared_env,
+            image=self.image,
+        )
+
     def validate_serving_handle(self, handle: ServingHandle) -> None:
         """Check that a serving handle is usable by this platform's backends.
 
@@ -85,46 +116,6 @@ class DeploymentPlan:
         if self.compute is not None:
             return self.compute
         raise RuntimeError(
-            f"Platform {self.platform!r} supplies no compute backend: its build() "
+            f"Platform {self.platform!r} supplies no compute backend: its build_plan() "
             "must set either `compute` or `compute_factory`."
         )
-
-
-class PlanBuilder:
-    """Plan assembly entry point that normalizes plan fields."""
-
-    def __init__(self, cfg_ctx: Any):
-        self.cfg_ctx = cfg_ctx
-
-    def build(self) -> DeploymentPlan:
-        backend = getattr(self.cfg_ctx, "backend", None)
-        if backend is None:
-            raise ValueError("At least one backend must be configured")
-        plan = backend.build(self.cfg_ctx)
-        return self._normalize(plan)
-
-    def _normalize(self, plan: DeploymentPlan) -> DeploymentPlan:
-        plan = self._normalize_static(plan)
-        cfg_env = getattr(self.cfg_ctx, "env", None)
-        if cfg_env:
-            plan.shared_env.update(cfg_env)
-        if plan.image is None:
-            plan.image = self._default_job_image()
-        return plan
-
-    @staticmethod
-    def _normalize_static(plan: DeploymentPlan) -> DeploymentPlan:
-        if plan.serving_spec is None:
-            plan.serving_spec = {}
-        if plan.job_resources is None:
-            plan.job_resources = {}
-        if plan.extras is None:
-            plan.extras = {}
-        if plan.shared_env is None:
-            plan.shared_env = {}
-        return plan
-
-    def _default_job_image(self) -> str | None:
-        backend = getattr(self.cfg_ctx, "backend", None)
-        job_cfg = getattr(backend, "job", None)
-        return getattr(job_cfg, "image", None)

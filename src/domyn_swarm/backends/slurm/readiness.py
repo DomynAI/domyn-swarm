@@ -8,7 +8,7 @@ import time
 from rich.console import Console
 from rich.status import Status
 
-from domyn_swarm.backends.serving.slurm_driver import SlurmDriver
+from domyn_swarm.backends.slurm.driver import SlurmDriver
 from domyn_swarm.config.settings import get_settings
 from domyn_swarm.helpers.logger import setup_logger
 from domyn_swarm.platform.http_probe import wait_http_200

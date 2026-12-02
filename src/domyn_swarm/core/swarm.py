@@ -22,11 +22,12 @@ from pydantic import (
 from ulid import ULID
 
 from domyn_swarm import utils
-from domyn_swarm.config.plan import DeploymentContext, DeploymentPlan
+from domyn_swarm.config.plan import DeploymentPlan
 from domyn_swarm.config.settings import get_settings
 from domyn_swarm.config.swarm import DomynLLMSwarmConfig
 from domyn_swarm.core.job_run import JobRunSpec
 from domyn_swarm.deploy.deployment import Deployment
+from domyn_swarm.deploy.plans import build_plan
 from domyn_swarm.helpers.io import to_path
 from domyn_swarm.helpers.logger import setup_logger
 from domyn_swarm.helpers.swarm import generate_swarm_name
@@ -232,12 +233,9 @@ class DomynLLMSwarm(BaseModel):
             RuntimeError: If the config carries no backend, so no plan exists.
         """
         if self._plan_cache is None:
-            plan = self.cfg.get_deployment_plan()
-            if plan is None and self.cfg.backend is not None:
-                plan = self.cfg.build_plan()
-            if plan is None:
+            if self.cfg.backend is None:
                 raise RuntimeError("Swarm config has no backend, so no plan can be built")
-            self._plan_cache = plan
+            self._plan_cache = build_plan(self.cfg)
         return self._plan_cache
 
     @property
@@ -273,15 +271,7 @@ class DomynLLMSwarm(BaseModel):
 
         assert self._deployment is not None
 
-        serving_spec = dict(self._plan.serving_spec, swarm_directory=self.swarm_dir)
-        ctx = DeploymentContext(
-            serving_spec=serving_spec,
-            job_resources=self._plan.job_resources,
-            extras=self._plan.extras | {"swarm_directory": str(self.swarm_dir)},
-            timeout_s=self._plan.timeout_s or self.cfg.wait_endpoint_s,
-            shared_env=self._plan.shared_env,
-            image=self._plan.image,
-        )
+        ctx = self._plan.context(self.swarm_dir, self.cfg.wait_endpoint_s)
 
         logger.info(f"Creating deployment [cyan]{self.name}[/cyan] on {self.platform}...")
 

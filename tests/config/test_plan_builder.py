@@ -1,22 +1,16 @@
 # SPDX-FileCopyrightText: 2025-2026 Domyn
 # SPDX-License-Identifier: Apache-2.0
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from domyn_swarm.config.plan import DeploymentPlan, PlanBuilder
+from domyn_swarm.config.plan import DeploymentPlan
+from domyn_swarm.deploy.plans import build_plan
 
 
-class BackendStub:
-    def __init__(self, plan):
-        self._plan = plan
-
-    def build(self, cfg_ctx):
-        return self._plan
-
-
-def test_plan_builder_normalizes_missing_fields():
+def test_plan_normalizes_missing_fields():
     plan = DeploymentPlan(
         name_hint="stub",
         serving=object(),
@@ -27,17 +21,13 @@ def test_plan_builder_normalizes_missing_fields():
         shared_env=None,  # type: ignore[arg-type]
         platform="slurm",
     )
-    cfg = SimpleNamespace(backend=BackendStub(plan))
-
-    out = PlanBuilder(cfg).build()
-
-    assert out.serving_spec == {}
-    assert out.job_resources == {}
-    assert out.extras == {}
-    assert out.shared_env == {}
+    assert plan.serving_spec == {}
+    assert plan.context(Path("/example"), 30).job_resources == {}
+    assert plan.extras == {}
+    assert plan.shared_env == {}
 
 
-def test_plan_builder_merges_cfg_env():
+def test_plan_merges_cfg_env():
     plan = DeploymentPlan(
         name_hint="stub",
         serving=object(),
@@ -48,14 +38,13 @@ def test_plan_builder_merges_cfg_env():
         shared_env={"A": "B"},
         platform="slurm",
     )
-    cfg = SimpleNamespace(backend=BackendStub(plan), env={"C": "D"})
+    out = plan.with_swarm_defaults({"A": "override", "C": "D"}, None)
 
-    out = PlanBuilder(cfg).build()
+    assert out.shared_env == {"A": "override", "C": "D"}
+    assert plan.shared_env == {"A": "B"}
 
-    assert out.shared_env == {"A": "B", "C": "D"}
 
-
-def test_plan_builder_defaults_image_from_backend_job():
+def test_plan_defaults_image_from_backend_job():
     plan = DeploymentPlan(
         name_hint="stub",
         serving=object(),
@@ -65,16 +54,10 @@ def test_plan_builder_defaults_image_from_backend_job():
         extras={},
         platform="slurm",
     )
-    backend = BackendStub(plan)
-    backend.job = SimpleNamespace(image="repo/image:tag")
-    cfg = SimpleNamespace(backend=backend)
-
-    out = PlanBuilder(cfg).build()
-
-    assert out.image == "repo/image:tag"
+    assert plan.with_swarm_defaults(None, "repo/image:tag").image == "repo/image:tag"
 
 
-def test_plan_builder_preserves_job_resources():
+def test_plan_preserves_job_resources():
     plan = DeploymentPlan(
         name_hint="stub",
         serving=object(),
@@ -84,15 +67,11 @@ def test_plan_builder_preserves_job_resources():
         extras={},
         platform="slurm",
     )
-    cfg = SimpleNamespace(backend=BackendStub(plan))
-
-    out = PlanBuilder(cfg).build()
-
-    assert out.job_resources == {"cpu": 4}
+    assert plan.context(Path("/example"), 30).job_resources == {"cpu": 4}
 
 
-def test_plan_builder_requires_backend():
+def test_plan_requires_backend():
     cfg = SimpleNamespace(backend=None)
 
     with pytest.raises(ValueError, match="At least one backend"):
-        PlanBuilder(cfg).build()
+        build_plan(cfg)

@@ -9,9 +9,9 @@ from unittest.mock import MagicMock, patch
 import jinja2
 import pytest
 
-from domyn_swarm.backends.serving import slurm_readiness
-from domyn_swarm.backends.serving.slurm_driver import SlurmDriver, endpoint_job_file
-from domyn_swarm.backends.serving.slurm_readiness import SlurmReadiness
+from domyn_swarm.backends.slurm import readiness as slurm_readiness
+from domyn_swarm.backends.slurm.driver import SlurmDriver, endpoint_job_file
+from domyn_swarm.backends.slurm.readiness import SlurmReadiness
 from domyn_swarm.config.swarm import DomynLLMSwarmConfig
 from domyn_swarm.platform.protocols import ServingHandle
 
@@ -55,7 +55,7 @@ def _replica_script(cfg: DomynLLMSwarmConfig, swarm_dir: Path) -> str:
         return "123"
 
     with patch(
-        "domyn_swarm.backends.serving.slurm_driver.subprocess.check_output",
+        "domyn_swarm.backends.slurm.driver.subprocess.check_output",
         side_effect=fake_sbatch,
     ):
         SlurmDriver(cfg).submit_replicas(
@@ -83,7 +83,7 @@ def _probe(tmp_path, driver) -> SlurmReadiness:
 def test_staging_writes_lb_script_without_submitting_a_job(tmp_path):
     swarm_dir = tmp_path / "swarm"
 
-    with patch("domyn_swarm.backends.serving.slurm_driver.subprocess.check_output") as sbatch:
+    with patch("domyn_swarm.backends.slurm.driver.subprocess.check_output") as sbatch:
         SlurmDriver(_cfg(tmp_path, colocate=True)).stage_colocated_endpoint("s", 4, str(swarm_dir))
 
     sbatch.assert_not_called()

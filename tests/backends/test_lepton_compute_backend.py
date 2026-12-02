@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from domyn_swarm.backends.compute.lepton import LeptonComputeBackend
+from domyn_swarm.backends.lepton.compute import LeptonComputeBackend
 from domyn_swarm.platform.protocols import JobStatus
 
 deployment_types = pytest.importorskip(

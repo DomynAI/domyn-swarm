@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-import domyn_swarm.backends.serving.slurm as mod
-from domyn_swarm.backends.serving.slurm import SlurmServingBackend
+import domyn_swarm.backends.slurm.serving as mod
+from domyn_swarm.backends.slurm.serving import SlurmServingBackend
 from domyn_swarm.platform.protocols import ServingHandle, ServingPhase
 
 
@@ -187,7 +187,7 @@ def test_delete_scancels_both(monkeypatch):
     def fake_cancel(job_id):
         calls.append(("scancel", str(job_id)))
 
-    monkeypatch.setattr(mod, "_cancel_slurm", fake_cancel)
+    monkeypatch.setattr(FakeDriver, "cancel", staticmethod(fake_cancel), raising=False)
     driver = FakeDriver()
     cfg = mk_cfg()
     be = SlurmServingBackend(driver=driver, cfg=cfg)
@@ -204,7 +204,7 @@ def test_delete_ignores_missing_ids(monkeypatch):
     def fake_cancel(job_id):
         calls.append(("scancel", str(job_id)))
 
-    monkeypatch.setattr(mod, "_cancel_slurm", fake_cancel)
+    monkeypatch.setattr(FakeDriver, "cancel", staticmethod(fake_cancel), raising=False)
     be = SlurmServingBackend(driver=FakeDriver(), cfg=mk_cfg())
 
     # Only lb_jobid present
@@ -374,7 +374,7 @@ def test_colocated_wait_ready_reads_the_endpoint_job_file(monkeypatch, tmp_path)
 
 def test_delete_cancels_a_colocated_swarm_once(monkeypatch):
     calls = []
-    monkeypatch.setattr(mod, "_cancel_slurm", calls.append)
+    monkeypatch.setattr(FakeDriver, "cancel", staticmethod(calls.append), raising=False)
     be = SlurmServingBackend(driver=FakeDriver(), cfg=mk_cfg(colocate=True))
 
     be.delete(serving_handle(jobid=101, lb_jobid=101))

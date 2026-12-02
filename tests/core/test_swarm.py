@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from domyn_swarm.config.plan import DeploymentPlan
 from domyn_swarm.core.job_run import JobRunSpec
 import domyn_swarm.core.swarm as mod
 from domyn_swarm.core.swarm import DomynLLMSwarm
@@ -130,27 +131,17 @@ class FakeComputeBackend:
         return {"A": "B"}
 
 
-class FakePlan:
-    def __init__(self, platform="lepton", compute=None, compute_factory=None):
-        self.platform = platform
-        self.serving = SimpleNamespace()
-        self.compute = compute if compute is not None else FakeComputeBackend()
-        self.compute_factory = compute_factory
-        self.serving_spec = {"replicas": 1, "resource_shape": "gpu.4xh200"}
-        self.name_hint = platform
-        self.extras = {}
-        self.job_resources = {}
-        self.shared_env = {}
-        self.image = None
-        self.timeout_s = None
-
-    def make_compute_backend(self, handle):
-        """Mirror `DeploymentPlan.make_compute_backend` for delegation tests."""
-        if self.compute_factory is not None:
-            return self.compute_factory(handle)
-        if self.compute is not None:
-            return self.compute
-        raise RuntimeError(f"Platform {self.platform!r} supplies no compute backend")
+def fake_plan(platform="lepton", compute_factory=None):
+    return DeploymentPlan(
+        name_hint=platform,
+        platform=platform,
+        serving=SimpleNamespace(),
+        compute=FakeComputeBackend(),
+        compute_factory=compute_factory,
+        serving_spec={"replicas": 1, "resource_shape": "gpu.4xh200"},
+        job_resources={},
+        extras={},
+    )
 
 
 # ---------------------------
@@ -184,8 +175,6 @@ def patch_to_path(monkeypatch):
 
 @pytest.fixture
 def cfg_stub(tmp_path):
-    # Minimal cfg: must provide .model, .wait_endpoint_s,
-    # .get_deployment_plan(), and optional .backend.env
     stub = SimpleNamespace(
         name="name",
         model="m1",
@@ -193,13 +182,12 @@ def cfg_stub(tmp_path):
         backend=SimpleNamespace(env={"X": "Y"}, type="lepton"),
         home_directory=tmp_path,
     )
-    stub.get_deployment_plan = lambda: FakePlan(platform="lepton")
     stub.persist = lambda path: None
     stub.model_dump = lambda **kwargs: {}
     return stub
 
 
-def make_swarm(cfg):
+def make_swarm(cfg, plan=None):
     """
     Create a DomynLLMSwarm instance using model_construct to avoid
     pydantic validations and then manually inject plan/deployment/state.
@@ -217,7 +205,7 @@ def make_swarm(cfg):
         serving_handle=None,
     )
     # Inject state mgr and deployment based on plan, pre-empting the lazy build
-    plan = cfg.get_deployment_plan()
+    plan = plan if plan is not None else fake_plan()
     swarm._plan_cache = plan  # type: ignore[assignment]
     swarm._deployment_cache = FakeDeployment(
         serving=plan.serving, compute=plan.compute, extras=plan.extras
@@ -629,10 +617,7 @@ def test_make_compute_backend_slurm_happy_path(tmp_path):
         backend=SimpleNamespace(),
         home_directory=tmp_path,
     )
-    cfg.get_deployment_plan = lambda: FakePlan(
-        platform="slurm", compute=None, compute_factory=_compute_factory
-    )
-    swarm = make_swarm(cfg)
+    swarm = make_swarm(cfg, fake_plan(platform="slurm", compute_factory=_compute_factory))
 
     # Fake handle with required metadata:
     handle = SimpleNamespace(
@@ -662,10 +647,7 @@ def test_make_compute_backend_slurm_missing_meta_raises(tmp_path):
         backend=SimpleNamespace(),
         home_directory=tmp_path,
     )
-    cfg.get_deployment_plan = lambda: FakePlan(
-        platform="slurm", compute=None, compute_factory=_compute_factory
-    )
-    swarm = make_swarm(cfg)
+    swarm = make_swarm(cfg, fake_plan(platform="slurm", compute_factory=_compute_factory))
 
     handle = SimpleNamespace(id="dep", url="", meta={})  # missing lb_* keys
     with pytest.raises(RuntimeError, match="lb_jobid"):

@@ -38,6 +38,10 @@ class SlurmDriver:
     def __init__(self, cfg: DomynLLMSwarmConfig):
         self.cfg: DomynLLMSwarmConfig = cfg
 
+    def cancel(self, jobid: str) -> None:
+        """Cancel a Slurm serving allocation by job ID."""
+        subprocess.run(["scancel", jobid], check=False)
+
     def submit_replicas(
         self,
         job_name: str,
@@ -135,9 +139,10 @@ class SlurmDriver:
 
     def _write_endpoint_script(self, job_name: str, replicas: int, swarm_directory: str) -> str:
         """Render the nginx and Prometheus configs and the LB script; return the script path."""
-        assert isinstance(self.cfg.backend, SlurmConfig)
+        backend = self.cfg.backend
+        assert isinstance(backend, SlurmConfig)
 
-        router = self.cfg.backend.endpoint.router
+        router = backend.endpoint.router
         if isinstance(router, VllmRouter) and router.policy == "consistent_hash":
             logger.warning(
                 "vllm-router consistent_hash sends every request without a session ID "
@@ -145,7 +150,7 @@ class SlurmDriver:
             )
 
         env = jinja2.Environment(
-            loader=jinja2.FileSystemLoader(self.cfg.backend.template_path.parent),
+            loader=jinja2.FileSystemLoader(backend.template_path.parent),
             autoescape=False,
             trim_blocks=True,
             lstrip_blocks=True,
@@ -163,7 +168,7 @@ class SlurmDriver:
         )
 
         # Prometheus config (only when monitoring is enabled).
-        mon = self.cfg.backend.endpoint.monitoring
+        mon = backend.endpoint.monitoring
         if getattr(mon, "enabled", False):
             if mon.mode == "container":
                 targets_path = "/etc/prometheus/serving/targets.json"
@@ -178,7 +183,7 @@ class SlurmDriver:
                 targets_path=targets_path,
                 gpu_targets_path=gpu_targets_path,
                 ray_targets_path=ray_targets_path,
-                router_metrics=self.cfg.backend.endpoint.router.metrics_target(),
+                router_metrics=router.metrics_target(),
                 cfg=self.cfg,
             )
             (serving_dir / "prometheus.yml").write_text(prom_yml)

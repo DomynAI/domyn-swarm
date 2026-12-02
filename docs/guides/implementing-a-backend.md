@@ -113,13 +113,11 @@ layer uses them to select rows. See
 
 ## 3. The configuration model
 
-A Pydantic model with a literal `type`, which is the discriminator, and a `build`
-that returns the assembled pair:
+Define a Pydantic model with a literal `type`. This field selects the platform.
 
 ```python
 from typing import Literal
 from pydantic import BaseModel, Field
-from domyn_swarm.config.plan import DeploymentPlan
 
 
 class MyBackendConfig(BaseModel):
@@ -128,35 +126,38 @@ class MyBackendConfig(BaseModel):
         description="Backend discriminator; always `mybackend` for this model.",
     )
     region: str = Field(description="Where to create the endpoint.")
-
-    def build(self, cfg_ctx) -> DeploymentPlan:
-        # Import backends inside build, not at module scope: a platform SDK must
-        # not be imported by anyone who merely loads a config.
-        from mypackage.backends import MyComputeBackend, MyServingBackend
-
-        return DeploymentPlan(
-            name_hint="mybackend",
-            serving=MyServingBackend(cfg=self),
-            compute=MyComputeBackend(cfg=self),
-            serving_spec=self.model_dump(exclude_none=True),
-            job_resources={},
-            extras={},
-        )
 ```
 
-Follow these conventions:
+Add `Field(description=...)` to every field. The configuration reference uses
+this text. [Configuration reference](../reference/configuration.md)
 
-1. Add `Field(description=...)` to every field. The
-   [configuration reference](../reference/configuration.md) renders this text.
-   A test fails when a reachable model contains a field without a description.
+In the platform package, define `build_plan(cfg)` to assemble both backends.
+Import optional SDKs inside the function so that loading YAML needs only Pydantic
+and the configuration models.
 
-2. Import platform SDKs inside `build`. Loading a YAML configuration must not
-   import an unused platform SDK. For example, Slurm users do not install the
-   optional Lepton SDK.
+```python
+from domyn_swarm.config.plan import DeploymentPlan
+from domyn_swarm.config.swarm import DomynLLMSwarmConfig
 
-`cfg_ctx` contains the full `DomynLLMSwarmConfig`, including `replicas`,
-`gpus_per_replica`, `model`, and `env`. `create_or_update` receives
-`serving_spec`. Add all required values from both configuration objects.
+
+def build_plan(cfg: DomynLLMSwarmConfig) -> DeploymentPlan:
+    from mypackage.backends import MyComputeBackend, MyServingBackend
+
+    backend = cfg.backend
+    assert isinstance(backend, MyBackendConfig)
+    return DeploymentPlan(
+        name_hint="mybackend",
+        platform="mybackend",
+        serving=MyServingBackend(cfg=backend),
+        compute=MyComputeBackend(cfg=backend),
+        serving_spec=backend.model_dump(exclude_none=True),
+        job_resources={},
+        extras={},
+    )
+```
+
+`create_or_update` receives `serving_spec`. Include the values it needs from the
+platform and swarm configurations, such as `replicas` and `gpus_per_replica`.
 
 ## 4. Register it
 
@@ -171,8 +172,9 @@ BackendConfig = Annotated[
 ```
 
 `DomynLLMSwarmConfig.backend` uses the `BackendConfig` union. A YAML value of
-`type: mybackend` selects the new model. `PlanBuilder` then calls `build`. The
-CLI does not need another registration step.
+`type: mybackend` selects the new model. Add a case for it in
+`deploy/plans.py` and import its plan builder inside that case.
+The CLI uses the same dispatcher.
 
 ```yaml
 model: "some-org/some-model"
@@ -184,9 +186,8 @@ backend:
 
 ## What you will hit
 
-`DeploymentPlan.platform` is a closed literal. It uses
-`Literal["lepton", "slurm"]`. Add the new platform to this annotation and inspect
-each consumer of `platform`.
+`DeploymentPlan.platform` identifies the platform in runtime status. Review the
+consumers of `platform` when you add a backend.
 
 Some features are platform-specific:
 

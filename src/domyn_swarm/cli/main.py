@@ -226,7 +226,7 @@ def launch_up(
     Launch a swarm allocation with the given configuration.
     The configuration must be provided as a YAML file.
     """
-    from domyn_swarm.backends.serving.slurm_readiness import SwarmReplicaFailure
+    from domyn_swarm.backends.slurm.readiness import SwarmReplicaFailure
     from domyn_swarm.config.preflight import check_config_paths
     from domyn_swarm.exceptions import SwarmConfigPathError
 

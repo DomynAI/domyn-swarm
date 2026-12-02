@@ -169,13 +169,13 @@ def test_down_stops_a_swarm_whose_endpoint_never_became_ready(
     The load balancer reports its node only once it is healthy, so a swarm whose
     replicas crash at startup is persisted without one.
     """
-    from domyn_swarm.backends.serving import slurm as slurm_serving
+    from domyn_swarm.backends.slurm.driver import SlurmDriver
 
     assert swarm.serving_handle is not None
     del swarm.serving_handle.meta["lb_node"]
     swarm._persist("swarm")
     cancelled: list[str] = []
-    monkeypatch.setattr(slurm_serving, "_cancel_slurm", cancelled.append)
+    monkeypatch.setattr(SlurmDriver, "cancel", lambda self, jobid: cancelled.append(jobid))
 
     DomynLLMSwarm.from_state("swarm").down()
 
@@ -282,7 +282,7 @@ def test_construction_imports_no_serving_backend(
     script = (
         "import sys;"
         "import domyn_swarm.core.swarm as m;"
-        "assert 'domyn_swarm.backends.serving.slurm' not in sys.modules, "
+        "assert 'domyn_swarm.backends.slurm.serving' not in sys.modules, "
         "'serving backend imported at module load'"
     )
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
