@@ -220,6 +220,10 @@ class TestSwarmStateManager:
         assert loaded.model == "Qwen/Qwen3-32B"
         assert loaded.cfg.model == "Qwen/Qwen3-32B"
 
+    def test_model_is_read_only(self, swarm: DomynLLMSwarm) -> None:
+        with pytest.raises((AttributeError, ValueError)):
+            swarm.model = "other"  # type: ignore[misc]
+
     def test_persist_without_a_serving_handle_raises(self, swarm: DomynLLMSwarm) -> None:
         swarm.serving_handle = None
 

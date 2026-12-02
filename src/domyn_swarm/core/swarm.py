@@ -80,8 +80,7 @@ class DomynLLMSwarm(BaseModel):
             the context manager. Useful for temporary deployments.
         serving_handle: Platform-specific handle for the serving deployment,
             carrying metadata such as job IDs, node assignments and status.
-        model: Name or path of the model being served. May be set after
-            initialization to switch models.
+        model: Name or path of the model being served, read from ``cfg``.
         preflight: Whether to check the config's filesystem paths before
             deploying. Off for sites where they are visible only from the
             compute nodes.
@@ -186,19 +185,8 @@ class DomynLLMSwarm(BaseModel):
     @computed_field
     @property
     def model(self) -> str:
-        """
-        The model name, either from the config or the job submission.
-        If not set, defaults to the config's model.
-        """
+        """The served model name, owned by ``cfg``."""
         return self.cfg.model
-
-    @model.setter
-    def model(self, value: str):
-        """
-        Setter for the model name. This allows setting the model after
-        the swarm has been created, e.g., when loading from a state file.
-        """
-        self.cfg.model = value
 
     @property
     def platform(self) -> str:
