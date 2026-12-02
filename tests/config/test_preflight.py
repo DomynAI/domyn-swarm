@@ -5,8 +5,9 @@
 
 import pytest
 
-from domyn_swarm.config.preflight import PathProblem, check_config_paths
+from domyn_swarm.config.preflight import check_config_paths
 from domyn_swarm.config.swarm import DomynLLMSwarmConfig
+from domyn_swarm.exceptions import PathProblem
 
 
 def _cfg(tmp_path, **overrides):
@@ -403,10 +404,10 @@ def test_existing_venv_path_passes(tmp_path):
 
 
 def test_report_is_ascii_so_it_survives_a_C_locale_stream(tmp_path):
-    from domyn_swarm.config.preflight import format_path_problems
+    from domyn_swarm.exceptions import SwarmConfigPathError
 
     problems = check_config_paths(_cfg(tmp_path, image="/shared/images/vllm.sif"))
-    report = format_path_problems(problems, source="cfg.yaml")
+    report = SwarmConfigPathError(problems).report(source="cfg.yaml")
 
     report.encode("ascii")  # raises UnicodeEncodeError if a fancy glyph crept in
     assert "cfg.yaml" in report

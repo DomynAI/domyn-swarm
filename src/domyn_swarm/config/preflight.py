@@ -10,12 +10,13 @@ break ``down``/``status`` whenever an image moved.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import errno
 import os
 from pathlib import Path
 import re
 from typing import Any, Literal
+
+from domyn_swarm.exceptions import PathProblem, SwarmConfigPathError
 
 _Kind = Literal["file", "dir"] | None
 
@@ -23,23 +24,6 @@ _Kind = Literal["file", "dir"] | None
 #: expansion instead would miss a set-but-empty variable, which
 #: ``os.path.expandvars`` turns into "" rather than leaving in place.
 _ENV_VAR = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?")
-
-
-@dataclass(frozen=True)
-class PathProblem:
-    """A config field pointing at a path that cannot be used.
-
-    Attributes:
-        field: Dotted config key, e.g. ``backend.endpoint.nginx_image``.
-        value: The path after environment-variable and ``~`` expansion.
-        reason: Why the path is unusable, in user-facing wording.
-        hint: Optional extra context, such as the deepest existing ancestor.
-    """
-
-    field: str
-    value: str
-    reason: str
-    hint: str | None = None
 
 
 # The errors that `Path.exists` treated as "missing" up to Python 3.13. From
@@ -235,38 +219,6 @@ def raise_on_path_problems(cfg: Any) -> None:
     Raises:
         SwarmConfigPathError: If at least one path cannot be used.
     """
-    from domyn_swarm.exceptions import SwarmConfigPathError
-
     problems = check_config_paths(cfg)
     if problems:
         raise SwarmConfigPathError(problems)
-
-
-def format_path_problems(problems: list[PathProblem], *, source: str | None = None) -> str:
-    """Render problems as a plain-ASCII terminal report.
-
-    Args:
-        problems: The problems to render; must not be empty.
-        source: Name of the config file they came from, when known.
-
-    Returns:
-        A multi-line report with no trailing newline.
-    """
-    count = len(problems)
-    subject = "path" if count == 1 else "paths"
-    origin = f" in {source}" if source else ""
-    lines = [f"Config check failed: {count} {subject}{origin} cannot be used", ""]
-
-    for problem in problems:
-        lines.append(f"  {problem.field}")
-        lines.append(f"      {problem.value}")
-        detail = f"      -> {problem.reason}"
-        if problem.hint:
-            detail += f" ({problem.hint})"
-        lines.append(detail)
-        lines.append("")
-
-    lines.append(
-        "Nothing was submitted. Fix the paths above, or pass --skip-preflight to launch anyway."
-    )
-    return "\n".join(lines)

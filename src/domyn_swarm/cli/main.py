@@ -227,7 +227,8 @@ def launch_up(
     The configuration must be provided as a YAML file.
     """
     from domyn_swarm.backends.serving.slurm_readiness import SwarmReplicaFailure
-    from domyn_swarm.config.preflight import check_config_paths, format_path_problems
+    from domyn_swarm.config.preflight import check_config_paths
+    from domyn_swarm.exceptions import SwarmConfigPathError
 
     cfg = _load_swarm_config(config, replicas=replicas)
 
@@ -235,7 +236,7 @@ def launch_up(
         problems = check_config_paths(cfg)
         if problems:
             source = getattr(config, "name", None)
-            typer.echo(format_path_problems(problems, source=source), err=True)
+            typer.echo(SwarmConfigPathError(problems).report(source=source), err=True)
             raise typer.Exit(code=2)
 
     swarm_ctx = DomynLLMSwarm(cfg=cfg, preflight=not skip_preflight)
