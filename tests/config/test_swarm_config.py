@@ -40,6 +40,13 @@ def test_ray_config_selects_ray_template():
     assert cfg.backend.template_path.name == "llm_swarm_ray.sh.j2"
 
 
+def test_eight_gpus_per_node_fit_eight_single_gpu_replicas():
+    cfg = _cfg(gpus_per_replica=1, gpus_per_node=8, replicas=8)
+    assert cfg.replicas_per_node == 8
+    assert cfg.nodes == 1
+    assert cfg.backend.requires_ray is False
+
+
 def test_non_ray_config_keeps_default_template():
     cfg = _cfg(gpus_per_replica=1, gpus_per_node=4, replicas=2)
     assert cfg.backend.requires_ray is False
