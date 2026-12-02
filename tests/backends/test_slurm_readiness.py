@@ -101,7 +101,7 @@ def test_wait_ready_happy_path(monkeypatch):
     called = {}
     import domyn_swarm.backends.serving.slurm_readiness as mod
 
-    def fake_probe(url, timeout_s, poll_interval_s, on_tick):
+    def fake_probe(url, timeout_s, token, poll_interval_s, on_tick):
         called["url"] = url
         called["timeout_s"] = timeout_s
         called["poll"] = poll_interval_s

@@ -4,9 +4,8 @@
 from collections.abc import Callable
 import time
 
+from pydantic import SecretStr
 import requests
-
-from domyn_swarm.config.settings import get_settings
 
 
 class HttpWaitError(RuntimeError):
@@ -17,6 +16,7 @@ def wait_http_200(
     url: str,
     *,
     timeout_s: int,
+    token: SecretStr | None = None,
     poll_interval_s: float = 5.0,
     now: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
@@ -24,7 +24,6 @@ def wait_http_200(
     on_tick: Callable[[], None] | None = None,
 ) -> None:
     deadline = now() + timeout_s
-    token = get_settings().resolved_api_token
     while now() < deadline:
         if on_tick:
             on_tick()

@@ -9,6 +9,7 @@ from rich.console import Console
 from rich.status import Status
 
 from domyn_swarm.backends.serving.slurm_driver import SlurmDriver
+from domyn_swarm.config.settings import get_settings
 from domyn_swarm.core.state.watchdog import SwarmReplicaSummary, read_swarm_summary
 from domyn_swarm.helpers.logger import setup_logger
 from domyn_swarm.platform.http_probe import wait_http_200
@@ -90,6 +91,7 @@ class SlurmReadiness(ServingReadiness):
             wait_http_200(
                 f"{base}/health",
                 timeout_s=max(0, math.ceil(deadline - time.monotonic())),
+                token=get_settings().resolved_api_token,
                 poll_interval_s=self.poll_interval_s,
                 on_tick=_watchdog_tick,
             )
