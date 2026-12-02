@@ -84,11 +84,18 @@ Practical notes:
 
 ### AMD GPUs
 
-`vllm-rocm.def` builds vLLM for AMD GPUs (ROCm) from vLLM's ROCm wheels, which
-carry their own ROCm runtime. It has no Ray, so each replica must fit on one
-node. Set `gpus_per_node` to the GPUs a node has, for example 8 on nodes with
-four MI250X (two GPUs each). Without a site build tool such as `--fakeroot`,
-SingularityCE can build it as a non-root user when `proot` is on the `PATH`.
+For AMD GPUs (ROCm), pull vLLM's published ROCm image instead of building one.
+It carries its own ROCm runtime, so the host needs only the GPU driver:
+
+```bash
+singularity pull vllm-rocm.sif docker://vllm/vllm-openai-rocm:v0.34.0-rocm100
+```
+
+Choose the tag of the vLLM version you need. The image has no Ray, so each
+replica must fit on one node. Set `gpus_per_node` to the GPUs a node has, for
+example 8 on nodes with four MI250X (two GPUs each). Without `--fakeroot` or
+`sudo`, SingularityCE can still build `nginx.def` as a non-root user when
+`proot` is on the `PATH`.
 
 The templates pass `--nv` to the container runtime. On a node without NVIDIA
 drivers it only prints `Could not find any nv files on this host!`: AMD GPUs are
