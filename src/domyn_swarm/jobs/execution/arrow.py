@@ -9,7 +9,10 @@ from dataclasses import dataclass
 import logging
 from typing import Any
 
+import numpy as np
+import pandas as pd
 import pyarrow as pa
+import pyarrow.compute as pc
 
 from domyn_swarm.checkpoint.arrow_store import (
     ArrowShardStore,
@@ -17,14 +20,14 @@ from domyn_swarm.checkpoint.arrow_store import (
     _concat_tables_with_variable_width_fallback,
     _take_with_offset_overflow_fallback,
 )
-from domyn_swarm.checkpoint.store import FlushBatch
+from domyn_swarm.checkpoint.store import CheckpointStore, FlushBatch
+from domyn_swarm.data.backends.base import DataBackend
 from domyn_swarm.jobs.api.base import OutputJoinMode, SwarmJob
 from domyn_swarm.jobs.api.runner import normalize_batch_outputs
-from domyn_swarm.jobs.execution.frame_ops import ArrowFrameOps, ShardSpec
+from domyn_swarm.jobs.execution.frame_ops import ShardSpec
 from domyn_swarm.jobs.execution.pipeline import run_sharded_pipeline
-from domyn_swarm.jobs.io.checkpointing import (
-    _shard_store_uri,
-)
+from domyn_swarm.jobs.io.checkpointing import _shard_store_uri
+from domyn_swarm.jobs.io.sharding import shard_indices_by_id
 
 logger = logging.getLogger(__name__)
 
@@ -292,6 +295,106 @@ def _finalize_arrow_global_resume(
         output_mode=output_mode,
         id_col=id_col,
     )
+
+
+class ArrowFrameOps:
+    """`FrameOps` over `pyarrow.Table`."""
+
+    def __init__(self, backend: DataBackend):
+        self.backend = backend
+
+    def coerce(self, data: Any, id_col: str) -> pa.Table:
+        """Convert backend-native input into an Arrow table.
+
+        A pandas frame's index is preseeded into `id_col` before conversion:
+        Arrow backend conversion drops the pandas index (`preserve_index=False`),
+        so without this the row identity would be lost and `ensure_id` would
+        fall back to a fresh positional range instead of the original ids.
+        """
+        if isinstance(data, pa.Table):
+            return data
+        if isinstance(data, pd.DataFrame):
+            df = data
+            if id_col not in df.columns:
+                df = df.copy(deep=False)
+                df[id_col] = df.index
+            return self.backend.to_arrow(df)
+        return self.backend.to_arrow(data)
+
+    def column_names(self, frame: pa.Table) -> list[str]:
+        """Return the table's column names."""
+        return list(frame.column_names)
+
+    def ensure_id(self, frame: pa.Table, id_col: str) -> pa.Table:
+        """Recover ids from a known index column, else assign positional ids.
+
+        Arrow tables written from pandas carry the index under one of several
+        conventional names. Recovering it keeps ids stable across a
+        pandas-to-Arrow round trip, which positional ids would not.
+        """
+        return _ensure_arrow_id(frame, id_col)
+
+    def filter_out_ids(self, frame: pa.Table, id_col: str, done: set[Any]) -> pa.Table:
+        """Drop rows whose id is already done."""
+        if not done:
+            return frame
+        mask = pc.invert(pc.is_in(frame[id_col], value_set=pa.array(list(done))))  # type: ignore[arg-type]
+        return frame.filter(mask)
+
+    def shard_indices(self, frame: pa.Table, id_col: str, mode: str, n: int) -> list[np.ndarray]:
+        """Partition row positions into `n` shards."""
+        if mode == "index":
+            return list(np.array_split(np.arange(frame.num_rows), n))
+        return shard_indices_by_id(frame[id_col].to_pylist(), n)
+
+    def take(self, frame: pa.Table, indices: np.ndarray) -> pa.Table:
+        """Select rows by position."""
+        return frame.take(pa.array(indices, type=pa.int64()))
+
+    def take_positional(self, frame: pa.Table, indices: np.ndarray) -> pa.Table:
+        """Select rows by position (identical to `take` for Arrow)."""
+        return self.take(frame, indices)
+
+    def concat(self, parts: list[pa.Table]) -> pa.Table:
+        """Combine shard outputs positionally.
+
+        A shard assigned zero rows (e.g. an unlucky id-hash bucket) produces
+        a result table built from empty Python lists, whose columns come
+        back null-typed and missing the output column(s). A bare
+        `pa.concat_tables` rejects that schema mismatch outright, so this
+        uses the same fallback as `_run_arrow`: `promote_options="default"`
+        reconciles null-typed columns with their real type from other
+        shards, retrying with variable-width promotion if that still fails.
+        """
+        return _concat_tables_with_variable_width_fallback(parts)
+
+    async def run_shard(
+        self,
+        job_factory: Callable[[], Any],
+        frame: pa.Table,
+        store_uri: str | None,
+        spec: ShardSpec,
+    ) -> pa.Table:
+        """Execute one shard through the Arrow runner."""
+        return await run_arrow_job(
+            job_factory,
+            frame,
+            input_col=spec.input_col,
+            output_cols=spec.output_cols,
+            store_uri=store_uri,
+            checkpoint_every=spec.checkpoint_every,
+            checkpointing=spec.checkpointing,
+            id_col=spec.id_col,
+        )
+
+    def empty_with_id(self, id_col: str) -> pa.Table:
+        """Return an empty table carrying only `id_col`."""
+        return pa.Table.from_pydict({id_col: []})
+
+    @property
+    def store_factory(self) -> Callable[[str], CheckpointStore]:
+        """Checkpoint store class for Arrow tables."""
+        return ArrowShardStore
 
 
 async def _run_arrow(

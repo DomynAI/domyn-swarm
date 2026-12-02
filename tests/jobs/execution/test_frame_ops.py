@@ -9,7 +9,8 @@ import pyarrow as pa
 import pytest
 
 from domyn_swarm.data.backends.registry import get_backend
-from domyn_swarm.jobs.execution.frame_ops import ArrowFrameOps, PandasFrameOps
+from domyn_swarm.jobs.execution.arrow import ArrowFrameOps
+from domyn_swarm.jobs.execution.pandas import PandasFrameOps
 
 
 @pytest.fixture

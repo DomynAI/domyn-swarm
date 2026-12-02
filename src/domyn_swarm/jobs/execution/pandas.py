@@ -4,22 +4,117 @@
 import asyncio
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
 
-from domyn_swarm.checkpoint.store import ParquetShardStore
+from domyn_swarm.checkpoint.store import CheckpointStore, ParquetShardStore
 from domyn_swarm.data.backends.base import DataBackend
 from domyn_swarm.jobs.api.base import OutputJoinMode, SwarmJob
-from domyn_swarm.jobs.api.runner import RunnerConfig
-from domyn_swarm.jobs.execution.frame_ops import PandasFrameOps, ShardSpec
+from domyn_swarm.jobs.api.runner import JobRunner, RunnerConfig
+from domyn_swarm.jobs.execution.frame_ops import ShardSpec
 from domyn_swarm.jobs.execution.pipeline import run_sharded_pipeline
 from domyn_swarm.jobs.io.checkpointing import (
+    _build_checkpoint_store,
     _shard_filename,
     _shard_store_uri,
     _validate_sharded_execution,
 )
+from domyn_swarm.jobs.io.sharding import shard_indices_by_id
+
+
+class PandasFrameOps:
+    """`FrameOps` over `pandas.DataFrame`."""
+
+    def __init__(self, backend: DataBackend):
+        self.backend = backend
+
+    def coerce(self, data: Any, id_col: str) -> pd.DataFrame:
+        """Convert backend-native input into a DataFrame.
+
+        `id_col` is accepted for parity with the `FrameOps` protocol but
+        unused: a pandas frame keeps its index through conversion, and
+        `ensure_id` derives missing ids from that index later.
+        """
+        return data if isinstance(data, pd.DataFrame) else self.backend.to_pandas(data)
+
+    def column_names(self, frame: pd.DataFrame) -> list[str]:
+        """Return the frame's column names."""
+        return list(frame.columns)
+
+    def ensure_id(self, frame: pd.DataFrame, id_col: str) -> pd.DataFrame:
+        """Derive missing ids from the frame index."""
+        if id_col in frame.columns:
+            return frame
+        frame = frame.copy(deep=False)
+        frame[id_col] = frame.index
+        return frame
+
+    def filter_out_ids(self, frame: pd.DataFrame, id_col: str, done: set[Any]) -> pd.DataFrame:
+        """Drop rows whose id is already done."""
+        if not done:
+            return frame
+        return frame.loc[~frame[id_col].isin(list(done))]
+
+    def shard_indices(
+        self, frame: pd.DataFrame, id_col: str, mode: str, n: int
+    ) -> list[np.ndarray]:
+        """Partition row positions into `n` shards."""
+        if mode == "index":
+            return list(np.array_split(frame.index, n))
+        return shard_indices_by_id(cast(pd.Series, frame[id_col]), n)
+
+    def take(self, frame: pd.DataFrame, indices: np.ndarray) -> pd.DataFrame:
+        """Select rows, matching the sharding mode's index semantics."""
+        return frame.loc[indices].copy(deep=False)
+
+    def take_positional(self, frame: pd.DataFrame, indices: np.ndarray) -> pd.DataFrame:
+        """Select rows by position rather than label."""
+        return frame.iloc[indices].copy(deep=False)
+
+    def concat(self, parts: list[pd.DataFrame]) -> pd.DataFrame:
+        """Combine shard outputs, restoring original row order.
+
+        A shard assigned zero rows (e.g. an unlucky id-hash bucket) still runs
+        through `JobRunner.run()`, which returns a well-formed but
+        object-dtyped empty frame for its id column (the checkpoint store's
+        `finalize()` cannot infer a real dtype with nothing to read).
+        Concatenating that in would upcast the merged id column to object
+        even though every non-empty shard is correctly typed. Drop empty
+        parts before concatenating instead, mirroring `_run_pandas`; an empty
+        shard contributes zero rows either way, so this is lossless. If every
+        part is empty, concatenate them as-is rather than raising.
+        """
+        non_empty = [part for part in parts if not part.empty]
+        return pd.concat(non_empty if non_empty else parts).sort_index()
+
+    async def run_shard(
+        self,
+        job_factory: Callable[[], Any],
+        frame: pd.DataFrame,
+        store_uri: str | None,
+        spec: ShardSpec,
+    ) -> pd.DataFrame:
+        """Execute one shard through `JobRunner`."""
+        store = _build_checkpoint_store(checkpointing=spec.checkpointing, store_uri=store_uri)
+        cfg = RunnerConfig(id_col=spec.id_col, checkpoint_every=spec.checkpoint_every)
+        return await JobRunner(store, cfg).run(
+            job_factory(),
+            frame,
+            input_col=spec.input_col,
+            output_cols=spec.output_cols,
+            output_mode=spec.output_mode,
+        )
+
+    def empty_with_id(self, id_col: str) -> pd.DataFrame:
+        """Return an empty DataFrame carrying only `id_col`."""
+        return pd.DataFrame({id_col: []})
+
+    @property
+    def store_factory(self) -> Callable[[str], CheckpointStore]:
+        """Checkpoint store class for pandas frames."""
+        return ParquetShardStore
 
 
 async def _run_pandas(
