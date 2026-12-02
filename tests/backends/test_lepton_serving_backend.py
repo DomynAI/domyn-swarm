@@ -122,10 +122,10 @@ def mock_backend(monkeypatch) -> LeptonServingBackend:
 
     import domyn_swarm.backends.lepton.serving as lepton_module
 
-    monkeypatch.setattr(lepton_module, "get_env_var_by_name", lambda envs, name: "test-secret")
+    monkeypatch.setattr(lepton_module, "_get_env_var_by_name", lambda envs, name: "test-secret")
     monkeypatch.setattr(
         lepton_module,
-        "sanitize_tokens_in_deployment",
+        "_sanitize_tokens_in_deployment",
         lambda deployed: _ModelLike(raw="SANITIZED"),
     )
 
@@ -198,8 +198,8 @@ def test_create_or_update_uses_defaults_when_env_and_token_missing(monkeypatch):
 
     import domyn_swarm.backends.lepton.serving as lepton_module
 
-    monkeypatch.setattr(lepton_module, "get_env_var_by_name", lambda envs, name: None)
-    monkeypatch.setattr(lepton_module, "sanitize_tokens_in_deployment", lambda deployed: deployed)
+    monkeypatch.setattr(lepton_module, "_get_env_var_by_name", lambda envs, name: None)
+    monkeypatch.setattr(lepton_module, "_sanitize_tokens_in_deployment", lambda deployed: deployed)
 
     spec = create_test_spec(envs=[], api_tokens=[])
 

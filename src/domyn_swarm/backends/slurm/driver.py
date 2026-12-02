@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from importlib import resources
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -10,11 +11,10 @@ import tempfile
 import jinja2
 
 import domyn_swarm
+from domyn_swarm import utils
 from domyn_swarm.config.router import VllmRouter
 from domyn_swarm.config.slurm import SlurmConfig
 from domyn_swarm.config.swarm import DomynLLMSwarmConfig
-from domyn_swarm.helpers.data import get_device_slices
-from domyn_swarm.helpers.io import is_folder, path_exists
 from domyn_swarm.helpers.logger import setup_logger
 import domyn_swarm.runtime.collector as collector_mod
 import domyn_swarm.runtime.lb_supervisor as supervisor_mod
@@ -22,6 +22,31 @@ import domyn_swarm.runtime.watchdog as watchdog_mod
 import domyn_swarm.runtime.watchdog_args as watchdog_args_mod
 
 logger = setup_logger(__name__)
+
+
+def _is_folder(path: str):
+    return utils.EnvPath(path).is_dir()
+
+
+def _get_device_slices(gpus_per_node: int, gpus_per_replica: int) -> list[str]:
+    """
+    Generate a list of device slices for the given number of GPUs per node
+    and GPUs per replica.
+    Each slice is a comma-separated string of GPU indices.
+    """
+    slices = []
+    for i in range(0, gpus_per_node, gpus_per_replica):
+        dev_ids = list(range(i, i + gpus_per_replica))
+        if dev_ids[-1] >= gpus_per_node:
+            dev_ids = [x for x in dev_ids if x < gpus_per_node]
+            if dev_ids:
+                # If we have a partial slice, we still want to add it
+                # but we don't want to break the loop
+                slices.append(",".join(str(x) for x in dev_ids))
+            break
+
+        slices.append(",".join(str(x) for x in dev_ids))
+    return slices
 
 
 def endpoint_job_file(swarm_directory: str | Path) -> Path:
@@ -64,9 +89,9 @@ class SlurmDriver:
         script_txt = env.get_template(self.cfg.backend.template_path.name).render(
             cfg=self.cfg,
             job_name=job_name,
-            path_exists=path_exists,
-            is_folder=is_folder,
-            cuda_visible_devices=get_device_slices(gpus_per_node, gpus_per_replica),
+            path_exists=os.path.exists,
+            is_folder=_is_folder,
+            cuda_visible_devices=_get_device_slices(gpus_per_node, gpus_per_replica),
             swarm_directory=swarm_directory,
             watchdog_script_path=Path(watchdog_mod.__file__).resolve().as_posix(),
             build_watchdog_args=watchdog_args_mod.build_watchdog_args,

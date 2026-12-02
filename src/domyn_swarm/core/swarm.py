@@ -9,6 +9,7 @@ import dataclasses
 import logging
 import os
 from pathlib import Path
+import re
 from typing import TYPE_CHECKING, Any
 import uuid
 import warnings
@@ -30,7 +31,6 @@ from domyn_swarm.deploy.deployment import Deployment
 from domyn_swarm.deploy.plans import build_plan
 from domyn_swarm.helpers.io import to_path
 from domyn_swarm.helpers.logger import setup_logger
-from domyn_swarm.helpers.swarm import generate_swarm_name
 from domyn_swarm.platform.protocols import (
     ComputeBackend,
     JobHandle,
@@ -48,6 +48,27 @@ if TYPE_CHECKING:
     from domyn_swarm.jobs import SwarmJob
 
 logger = setup_logger(__name__, level=logging.INFO)
+
+
+# Backend limits
+_MAX_NAME = {"lepton": 36, "slurm": 63}
+_SAFE_DEFAULT_LIMIT = min(_MAX_NAME.values())
+
+
+def _slugify(s: str) -> str:
+    s = s.strip().lower()
+    s = re.sub(r"[^a-z0-9\-]+", "-", s)
+    s = re.sub(r"-{2,}", "-", s).strip("-")
+    return s or "swarm"
+
+
+def _generate_swarm_name(name: str, backend: str) -> str:
+    """Generate a unique swarm name by appending a short UUID to the given name."""
+    limit = _MAX_NAME.get(backend.lower(), _SAFE_DEFAULT_LIMIT)
+    suffix = str(ULID())[:10].lower()
+    max_slug_len = max(1, limit - 1 - len(suffix))
+    slug = _slugify(name)[:max_slug_len]
+    return f"{slug}-{suffix}"
 
 
 class DomynLLMSwarm(BaseModel):
@@ -155,7 +176,7 @@ class DomynLLMSwarm(BaseModel):
     cfg: DomynLLMSwarmConfig
     name: str = Field(
         default_factory=lambda data: data.get(
-            "name", generate_swarm_name(data["cfg"].name, data["cfg"].backend.type)
+            "name", _generate_swarm_name(data["cfg"].name, data["cfg"].backend.type)
         ),
         description="Unique name for this swarm deployment",
     )

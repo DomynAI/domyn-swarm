@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from domyn_swarm.helpers.io import load_dataframe
+from domyn_swarm.data.backends.pandas_backend import PandasBackend
 
 
 def test_load_dataframe_supports_brace_ranges(tmp_path: Path) -> None:
@@ -14,7 +14,7 @@ def test_load_dataframe_supports_brace_ranges(tmp_path: Path) -> None:
         df.to_parquet(tmp_path / f"file-00{i:04d}.parquet", index=False)
 
     pattern = tmp_path / "file-00{0001..0003}.parquet"
-    out = load_dataframe(pattern)
+    out = PandasBackend().read(pattern)
 
     assert out["x"].tolist() == [1, 2, 3]
 
@@ -26,6 +26,6 @@ def test_load_dataframe_supports_brace_ranges_with_wildcards(tmp_path: Path) -> 
             df.to_parquet(tmp_path / f"file_{shard}_{suffix}.parquet", index=False)
 
     pattern = tmp_path / "file_{1..2}_*.parquet"
-    out = load_dataframe(pattern)
+    out = PandasBackend().read(pattern)
 
     assert sorted(out["k"].tolist()) == ["1a", "1b", "2a", "2b"]

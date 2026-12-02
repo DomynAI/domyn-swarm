@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2025-2026 Domyn
 # SPDX-License-Identifier: Apache-2.0
 
+from os.path import exists as path_exists
 from pathlib import Path
 import shutil
 import subprocess
@@ -9,9 +10,9 @@ import jinja2
 import pytest
 
 import domyn_swarm
+from domyn_swarm.backends.slurm.driver import _is_folder as is_folder
 from domyn_swarm.config.slurm import SlurmConfig, SlurmEndpointConfig
 from domyn_swarm.config.swarm import DomynLLMSwarmConfig
-from domyn_swarm.helpers.io import is_folder, path_exists
 from domyn_swarm.runtime import watchdog_args as watchdog_args_mod
 
 NUMACTL = 'numactl --membind="$DSWARM_NUMA_NODES" "$DSWARM_CONTAINER_RUNTIME"'

@@ -11,7 +11,7 @@ import pandas as pd
 import pyarrow as pa
 
 from domyn_swarm.data.backends.base import BackendError, DataBackend, JobBatch
-from domyn_swarm.helpers.patterns import expand_brace_ranges
+from domyn_swarm.data.backends.patterns import expand_brace_ranges
 
 
 class RayBackend(DataBackend):

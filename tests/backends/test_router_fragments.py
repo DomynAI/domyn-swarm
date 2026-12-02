@@ -3,6 +3,7 @@
 
 import json
 import os
+from os.path import exists as path_exists
 from pathlib import Path
 import re
 import shutil
@@ -12,10 +13,12 @@ import jinja2
 import pytest
 
 import domyn_swarm
+from domyn_swarm.backends.slurm.driver import (
+    _get_device_slices as get_device_slices,
+    _is_folder as is_folder,
+)
 from domyn_swarm.config.router import THUNDERAGENT_POLICY, RamjetRouter, VllmRouter
 from domyn_swarm.config.swarm import DomynLLMSwarmConfig
-from domyn_swarm.helpers.data import get_device_slices
-from domyn_swarm.helpers.io import is_folder, path_exists
 from domyn_swarm.runtime import watchdog_args
 
 TPL_DIR = Path(__file__).resolve().parents[2] / "src" / "domyn_swarm" / "templates"

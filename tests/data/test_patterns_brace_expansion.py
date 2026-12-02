@@ -3,7 +3,7 @@
 
 import pytest
 
-from domyn_swarm.helpers.patterns import expand_brace_ranges
+from domyn_swarm.data.backends.patterns import expand_brace_ranges
 
 
 def test_expand_brace_ranges_preserves_zero_padding() -> None:

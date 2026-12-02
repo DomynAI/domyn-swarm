@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2025-2026 Domyn
 # SPDX-License-Identifier: Apache-2.0
 
+from __future__ import annotations
+
 from dataclasses import dataclass
 import logging
 from typing import TYPE_CHECKING
@@ -9,10 +11,6 @@ import requests
 from requests import RequestException
 
 from domyn_swarm.config.settings import get_settings
-from domyn_swarm.helpers.lepton import (
-    get_env_var_by_name,
-    sanitize_tokens_in_deployment,
-)
 from domyn_swarm.helpers.logger import setup_logger
 from domyn_swarm.platform.protocols import (
     ServingBackend,
@@ -23,6 +21,7 @@ from domyn_swarm.platform.protocols import (
 from domyn_swarm.utils.imports import _require_lepton, make_lepton_client
 
 if TYPE_CHECKING:
+    from leptonai.api.v1.types.deployment import EnvVar, LeptonDeployment
     from leptonai.api.v2.client import APIClient
 
 logger = setup_logger(__name__, level=logging.INFO)
@@ -60,7 +59,7 @@ class LeptonServingBackend(ServingBackend):  # type: ignore[misc]
     _client_cached = None
     workspace: str | None = None  # if multiple workspaces, else default
 
-    def _client(self) -> "APIClient":
+    def _client(self) -> APIClient:
         if self._client_cached is None:
             _require_lepton()  # quick availability check
             lepton_api_token = get_settings().lepton_api_token
@@ -111,7 +110,7 @@ class LeptonServingBackend(ServingBackend):  # type: ignore[misc]
             else None
         )
         secret_name = (
-            get_env_var_by_name(dep.spec.envs, "API_TOKEN_SECRET_NAME")
+            _get_env_var_by_name(dep.spec.envs, "API_TOKEN_SECRET_NAME")
             if dep.spec and dep.spec.envs
             else None
         )
@@ -119,7 +118,7 @@ class LeptonServingBackend(ServingBackend):  # type: ignore[misc]
         secrets = [SecretItem(name=secret_name, value=token or "changeme")]
         _ = client.secret.create(secrets)
 
-        raw = sanitize_tokens_in_deployment(deployed)
+        raw = _sanitize_tokens_in_deployment(deployed)
         return ServingHandle(
             id=name,
             url=url,
@@ -135,7 +134,6 @@ class LeptonServingBackend(ServingBackend):  # type: ignore[misc]
         import time
 
         from leptonai.api.v1.types.deployment import (
-            LeptonDeployment,
             LeptonDeploymentState,
             LeptonDeploymentStatus,
         )
@@ -180,7 +178,6 @@ class LeptonServingBackend(ServingBackend):  # type: ignore[misc]
         - Map to ServingPhase and return a ServingStatus with details.
         """
         from leptonai.api.v1.types.deployment import (
-            LeptonDeployment,
             LeptonDeploymentState,
         )
 
@@ -264,3 +261,24 @@ class LeptonServingBackend(ServingBackend):  # type: ignore[misc]
                 "http": http_code or "unreachable",
             },
         )
+
+
+def _get_env_var_by_name(env_vars: list[EnvVar], name: str) -> str | None:
+    for env_var in env_vars:
+        if env_var.name == name:
+            return env_var.value
+    return None
+
+
+def _sanitize_tokens_in_deployment(dep: LeptonDeployment | dict) -> LeptonDeployment:
+    """Redact any API tokens in a LeptonDeployment for safe logging."""
+    _require_lepton()
+    from leptonai.api.v1.types.deployment import LeptonDeployment
+
+    if isinstance(dep, dict):
+        dep = LeptonDeployment.model_validate(dep)
+    if dep.spec and dep.spec.api_tokens:
+        for token_var in dep.spec.api_tokens:
+            token_var.value = "REDACTED"
+
+    return dep
