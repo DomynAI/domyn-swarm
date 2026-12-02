@@ -42,7 +42,6 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Sequence
-import contextlib
 from dataclasses import dataclass, field
 import enum
 from http.client import BadStatusLine
@@ -456,11 +455,13 @@ def _spawn_child_and_mark_running(
         fail_reason=None,
     )
 
-    # Spawn child
+    # Spawn child in a session of its own, so that its process group holds every process it
+    # starts and _stop_process_group can stop them together.
     child = subprocess.Popen(
         list(child_argv),
         stdin=subprocess.DEVNULL,
         text=True,
+        start_new_session=True,
     )
     pid = child.pid or 0
 
@@ -477,6 +478,38 @@ def _spawn_child_and_mark_running(
         fail_reason=None,
     )
     return child, pid
+
+
+def _signal_process_group(pgid: int, sig: int) -> bool:
+    """Send ``sig`` to a process group; return False when the group no longer exists."""
+    try:
+        os.killpg(pgid, sig)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _stop_process_group(child: subprocess.Popen, grace_seconds: float) -> None:
+    """Stop the child and every process it started, and reap the child.
+
+    The child leads its own process group (see ``_spawn_child_and_mark_running``). Its
+    descendants, such as an inference engine's worker processes, outlive it when only the
+    child is signalled, or when it dies on its own, and keep holding resources such as GPU
+    memory that a restarted child needs. Sends SIGTERM to the group, waits up to
+    ``grace_seconds`` for it to empty, then sends SIGKILL.
+    """
+    pgid = child.pid
+    _signal_process_group(pgid, signal.SIGTERM)
+    deadline = time.monotonic() + grace_seconds
+    while time.monotonic() < deadline:
+        # Reap the child first: as a zombie it would still count as a member of the group.
+        if child.poll() is not None and not _signal_process_group(pgid, 0):
+            return
+        time.sleep(0.1)
+    _signal_process_group(pgid, signal.SIGKILL)
+    child.wait()
 
 
 def _restart_backoff_delay(cfg: WatchdogConfig, attempt: int) -> float:
@@ -615,17 +648,8 @@ def _monitor_child_loop(
 
     while True:
         if stop_flag.get("stop"):
-            # Graceful shutdown
-            if child.poll() is None:
-                with contextlib.suppress(Exception):
-                    child.terminate()
-            try:
-                child.wait(timeout=cfg.kill_grace_seconds)
-            except subprocess.TimeoutExpired:
-                # Prevent watchdog crash on hung child: force-kill then mark state.
-                with contextlib.suppress(Exception):
-                    child.kill()
-                child.wait()
+            # Graceful shutdown of the child and its descendants.
+            _stop_process_group(child, cfg.kill_grace_seconds)
             _mark_state(
                 collector_address,
                 meta,
@@ -641,7 +665,9 @@ def _monitor_child_loop(
 
         ret = child.poll()
         if ret is not None:
-            # Child exited.
+            # Child exited. Stop the processes it left behind, which would otherwise keep
+            # holding what a restarted child needs.
+            _stop_process_group(child, cfg.kill_grace_seconds)
             # If it had *ever* been ready, a clean exit is still a failure from
             # the watchdog's perspective: we want to restart it.
             if ret == 0 and ever_ready:
@@ -727,14 +753,7 @@ def _monitor_child_loop(
                 ):
                     # After sustained UNHEALTHY, restart the child and mark FAILED.
                     fail_reason = f"unhealthy_timeout>={cfg.unhealthy_restart_after}s"
-                    with contextlib.suppress(Exception):
-                        child.terminate()
-                    try:
-                        child.wait(timeout=cfg.kill_grace_seconds)
-                    except subprocess.TimeoutExpired:
-                        with contextlib.suppress(Exception):
-                            child.kill()
-                        child.wait()
+                    _stop_process_group(child, cfg.kill_grace_seconds)
 
                     raw_ret = child.returncode
                     ret = raw_ret if raw_ret not in (None, 0) else 1
