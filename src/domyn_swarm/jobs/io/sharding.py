@@ -31,3 +31,17 @@ def shard_indices_by_id(
     hashed_arr = _hash_array(arr)
     shard_ids = (hashed_arr % np.uint64(nshards)).astype(np.int64, copy=False)
     return [np.flatnonzero(shard_ids == i) for i in range(nshards)]
+
+
+def shard_output_filename(shard_id: int, nshards: int) -> str:
+    """Return a shard filename for directory outputs.
+
+    Args:
+        shard_id: Zero-based shard index.
+        nshards: Total number of shards.
+
+    Returns:
+        Filename for the shard (e.g., `data-00.parquet`).
+    """
+    width = max(1, len(str(nshards - 1)))
+    return f"data-{shard_id:0{width}d}.parquet"

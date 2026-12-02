@@ -26,7 +26,7 @@ from domyn_swarm.jobs.api.base import OutputJoinMode, SwarmJob
 from domyn_swarm.jobs.api.runner import normalize_batch_outputs
 from domyn_swarm.jobs.execution.frame_ops import ShardSpec
 from domyn_swarm.jobs.execution.pipeline import run_sharded_pipeline
-from domyn_swarm.jobs.io.checkpointing import _shard_store_uri
+from domyn_swarm.jobs.io.checkpointing import CheckpointLayout
 from domyn_swarm.jobs.io.sharding import shard_indices_by_id
 
 logger = logging.getLogger(__name__)
@@ -249,9 +249,10 @@ def _merge_shard_outputs(*, store_uri: str, nshards: int, id_col: str) -> pa.Tab
     Returns:
         Arrow table with de-duplicated outputs across shards.
     """
+    layout = CheckpointLayout(True, store_uri)
     tables: list[pa.Table] = []
     for shard_id in range(nshards):
-        shard_store = ArrowShardStore(_shard_store_uri(store_uri, shard_id), id_col=id_col)
+        shard_store = ArrowShardStore(layout.shard_uri(shard_id), id_col=id_col)
         shard_table = shard_store.finalize()
         if shard_table.num_rows:
             tables.append(shard_table)

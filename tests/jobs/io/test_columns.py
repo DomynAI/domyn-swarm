@@ -5,24 +5,7 @@ import types
 
 import pytest
 
-from domyn_swarm.data.backends.base import BackendError
-from domyn_swarm.jobs.io import backend as backend_mod, columns as columns_mod
-
-
-def test_get_backend_wraps_backend_error(monkeypatch):
-    """Wraps BackendError as RuntimeError with message passthrough.
-
-    Args:
-        monkeypatch: Pytest monkeypatch fixture.
-    """
-
-    def _boom(_: str):
-        """Raise a BackendError for testing."""
-        raise BackendError("nope")
-
-    monkeypatch.setattr(backend_mod, "get_backend", _boom)
-    with pytest.raises(RuntimeError, match="nope"):
-        backend_mod._get_backend("missing")
+from domyn_swarm.jobs.io import columns as columns_mod
 
 
 def test_column_names_from_collect_schema():
@@ -56,4 +39,4 @@ def test_validate_required_id_raises():
     """Raises when required id column is missing."""
     data = types.SimpleNamespace(columns=["a", "b"])
     with pytest.raises(ValueError, match="missing required id column"):
-        columns_mod._validate_required_id(data, "id")
+        columns_mod.require_id_column(data, "id")

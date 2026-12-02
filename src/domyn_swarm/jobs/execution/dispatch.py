@@ -8,13 +8,13 @@ from pathlib import Path
 from typing import Any
 import warnings
 
+from domyn_swarm.data import get_backend
 from domyn_swarm.jobs.api.base import SwarmJob
 from domyn_swarm.jobs.execution.arrow import _run_arrow
 from domyn_swarm.jobs.execution.pandas import _run_pandas
 from domyn_swarm.jobs.execution.polars import _run_polars
 from domyn_swarm.jobs.execution.ray import run_ray_job
-from domyn_swarm.jobs.io.backend import get_backend
-from domyn_swarm.jobs.io.columns import _validate_required_id
+from domyn_swarm.jobs.io.columns import require_id_column
 
 
 def _has_new_api(job: SwarmJob) -> bool:
@@ -284,7 +284,7 @@ async def run_job_unified(
         _resolve_ray_native(native_backend)
         if not require_id:
             raise ValueError("Ray backend requires a user-provided id column (use --id-column).")
-        _validate_required_id(data, id_col)
+        require_id_column(data, id_col)
         return await run_ray_job(
             job_factory,
             data,

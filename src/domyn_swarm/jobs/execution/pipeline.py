@@ -14,12 +14,7 @@ from collections.abc import Callable
 from typing import Any, TypeVar
 
 from domyn_swarm.jobs.execution.frame_ops import FrameOps, ShardSpec
-from domyn_swarm.jobs.io.checkpointing import (
-    _shard_store_uri,
-    _validate_checkpoint_store,
-    _validate_sharded_execution,
-    load_global_done_ids,
-)
+from domyn_swarm.jobs.io.checkpointing import CheckpointLayout
 
 T = TypeVar("T")
 
@@ -63,12 +58,12 @@ async def run_sharded_pipeline(
     if require_id and spec.id_col not in ops.column_names(frame):
         raise ValueError(f"Input is missing required id column {spec.id_col!r}.")
 
-    _validate_checkpoint_store(spec.checkpointing, store_uri)
+    layout = CheckpointLayout(spec.checkpointing, store_uri)
 
     if nshards <= 1:
         return await ops.run_shard(job_factory, frame, store_uri, spec)
 
-    _validate_sharded_execution(spec.checkpointing)
+    store_uri = layout.require_sharded()
     if shard_mode not in {"id", "index"}:
         raise ValueError(f"Unsupported shard_mode: {shard_mode}")
 
@@ -76,10 +71,7 @@ async def run_sharded_pipeline(
     frame_full = frame
 
     if global_resume and spec.checkpointing:
-        if store_uri is None:
-            raise ValueError("store_uri is required when global_resume is enabled.")
-        done = load_global_done_ids(
-            store_uri=store_uri,
+        done = layout.done_ids(
             id_col=spec.id_col,
             nshards=nshards,
             store_factory=ops.store_factory,
@@ -88,15 +80,11 @@ async def run_sharded_pipeline(
         frame = ops.filter_out_ids(frame, spec.id_col, done)
 
     indices = ops.shard_indices(frame, spec.id_col, shard_mode, nshards)
-    if store_uri is None:
-        raise ValueError("store_uri is required when running sharded jobs.")
 
     take = ops.take if shard_mode == "index" else ops.take_positional
 
     async def _one(shard_id: int, idx) -> T:
-        return await ops.run_shard(
-            job_factory, take(frame, idx), _shard_store_uri(store_uri, shard_id), spec
-        )
+        return await ops.run_shard(job_factory, take(frame, idx), layout.shard_uri(shard_id), spec)
 
     parts = await asyncio.gather(*[_one(i, idx) for i, idx in enumerate(indices)])
 

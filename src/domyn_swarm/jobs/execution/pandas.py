@@ -15,13 +15,8 @@ from domyn_swarm.jobs.api.base import OutputJoinMode, SwarmJob
 from domyn_swarm.jobs.api.runner import JobRunner, RunnerConfig
 from domyn_swarm.jobs.execution.frame_ops import ShardSpec
 from domyn_swarm.jobs.execution.pipeline import run_sharded_pipeline
-from domyn_swarm.jobs.io.checkpointing import (
-    _build_checkpoint_store,
-    _shard_filename,
-    _shard_store_uri,
-    _validate_sharded_execution,
-)
-from domyn_swarm.jobs.io.sharding import shard_indices_by_id
+from domyn_swarm.jobs.io.checkpointing import CheckpointLayout
+from domyn_swarm.jobs.io.sharding import shard_indices_by_id, shard_output_filename
 
 
 class PandasFrameOps:
@@ -97,7 +92,7 @@ class PandasFrameOps:
         spec: ShardSpec,
     ) -> pd.DataFrame:
         """Execute one shard through `JobRunner`."""
-        store = _build_checkpoint_store(checkpointing=spec.checkpointing, store_uri=store_uri)
+        store = CheckpointLayout(spec.checkpointing, store_uri).store()
         cfg = RunnerConfig(id_col=spec.id_col, checkpoint_every=spec.checkpoint_every)
         return await JobRunner(store, cfg).run(
             job_factory(),
@@ -281,11 +276,10 @@ async def _run_pandas_to_directory(
     if require_id and spec.id_col not in ops.column_names(frame):
         raise ValueError(f"Input is missing required id column {spec.id_col!r}.")
 
-    _validate_sharded_execution(checkpointing)
+    layout = CheckpointLayout(checkpointing, store_uri)
+    layout.require_sharded()
     if shard_mode not in {"id", "index"}:
         raise ValueError(f"Unsupported shard_mode: {shard_mode}")
-    if store_uri is None:
-        raise ValueError("store_uri is required when running sharded jobs.")
 
     frame = ops.ensure_id(frame, spec.id_col)
 
@@ -294,10 +288,7 @@ async def _run_pandas_to_directory(
     output_path.mkdir(parents=True, exist_ok=True)
 
     async def _run_shard(i: int, idx: np.ndarray) -> pd.DataFrame:
-        assert store_uri is not None
-        return await ops.run_shard(
-            job_factory, take(frame, idx), _shard_store_uri(store_uri, i), spec
-        )
+        return await ops.run_shard(job_factory, take(frame, idx), layout.shard_uri(i), spec)
 
     await _write_sharded_outputs(
         indices=indices, nshards=nshards, output_path=output_path, run_shard=_run_shard
@@ -323,7 +314,7 @@ async def _write_sharded_outputs(
 
     async def _write_shard(i: int, idx: np.ndarray) -> None:
         part = await run_shard(i, idx)
-        part.to_parquet(output_path / _shard_filename(i, nshards), index=False)
+        part.to_parquet(output_path / shard_output_filename(i, nshards), index=False)
 
     await asyncio.gather(*[_write_shard(i, idx) for i, idx in enumerate(indices)])
 
@@ -353,12 +344,10 @@ def _finalize_global_resume(
         Final output DataFrame, in pandas form. The caller (`_run_pandas`)
         is responsible for converting to the target backend exactly once.
     """
-    if store_uri is None:
-        raise ValueError("store_uri is required when global_resume is enabled.")
+    layout = CheckpointLayout(True, store_uri)
     merged_parts: list[pd.DataFrame] = []
     for shard_id in range(nshards):
-        shard_uri = _shard_store_uri(store_uri, shard_id)
-        shard_store = ParquetShardStore(shard_uri, id_col=cfg.id_col)
+        shard_store = ParquetShardStore(layout.shard_uri(shard_id), id_col=cfg.id_col)
         merged_parts.append(shard_store.finalize())
     if merged_parts:
         out_df = pd.concat(merged_parts)

@@ -111,8 +111,8 @@ def _require_column_names(data: Any) -> list[str]:
     return names
 
 
-def _validate_required_id(data: Any, id_col: str) -> None:
-    """Validate that the input data contains the required id column.
+def require_id_column(data: Any, id_col: str) -> None:
+    """Require the input data to contain the id column.
 
     Args:
         data: Input dataset or DataFrame.
