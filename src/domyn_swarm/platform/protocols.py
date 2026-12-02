@@ -95,12 +95,9 @@ class JobHandle:
     status: JobStatus
     meta: dict[str, Any]
 
-    def get_pid(self) -> int | None:
-        """Return the detached process ID when available.
-
-        Returns:
-            The process ID stored in ``meta["pid"]`` if parseable, else ``None``.
-        """
+    @property
+    def pid(self) -> int | None:
+        """Detached process ID from ``meta["pid"]``, or ``None`` if unset or not an integer."""
         pid = self.meta.get("pid")
         if isinstance(pid, int):
             return pid
@@ -111,26 +108,11 @@ class JobHandle:
                 return None
         return None
 
-    def get_external_id(self) -> str | None:
-        """Return provider-specific external ID when available.
-
-        Returns:
-            The external identifier from ``meta["external_id"]`` if present.
-        """
-        external_id = self.meta.get("external_id")
-        if external_id is None:
-            return None
-        return str(external_id)
-
-    @property
-    def pid(self) -> int | None:
-        """Convenience property for detached process ID."""
-        return self.get_pid()
-
     @property
     def external_id(self) -> str | None:
-        """Convenience property for provider external ID."""
-        return self.get_external_id()
+        """Provider-specific identifier from ``meta["external_id"]``, if present."""
+        external_id = self.meta.get("external_id")
+        return None if external_id is None else str(external_id)
 
 
 @dataclass
