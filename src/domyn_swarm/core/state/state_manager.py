@@ -2,22 +2,17 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from collections.abc import Iterable
-import dataclasses
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from ulid import ULID
 
-from domyn_swarm.config.settings import get_settings
 from domyn_swarm.exceptions import JobNotFoundError
 from domyn_swarm.helpers.logger import setup_logger
 from domyn_swarm.platform.protocols import JobStatus
 
-if TYPE_CHECKING:
-    from ..swarm import DomynLLMSwarm
-
-from .db import make_session_factory
+from .db import make_session_factory, state_db_path
 from .models import JobRecord, SwarmRecord
 
 logger = setup_logger(__name__)
@@ -41,75 +36,65 @@ def _job_status_value(status: JobStatus | str) -> str:
 
 
 class SwarmStateManager:
-    DB_NAME = "swarm.db"
-
-    def __init__(self, swarm: "DomynLLMSwarm"):
-        self.swarm = swarm
-
     # --- path helpers ---
-    @classmethod
-    def _resolve_db_path(cls) -> Path:
-        """Compute the DB path without triggering schema upgrade."""
-        return get_settings().home / cls.DB_NAME
-
     @classmethod
     def _get_db_path(cls) -> Path:
         from .autoupgrade import ensure_db_up_to_date
 
         ensure_db_up_to_date(noisy=False)
-        return cls._resolve_db_path()
+        return state_db_path()
 
     # --- CRUD ---
-    def save(self, deployment_name: str) -> None:
-        session_factory = make_session_factory(self._get_db_path())
-        # Build payload
-        cfg_obj = self.swarm.cfg
-        swarm_obj = self.swarm.model_dump(
-            mode="json", exclude={"cfg": True}, by_alias=True, exclude_none=True
-        )
-        handle = self.swarm.serving_handle
-        if handle is None:
-            raise ValueError("Null Serving handle")
+    @classmethod
+    def save(
+        cls,
+        deployment_name: str,
+        swarm_payload: dict[str, Any],
+        cfg_payload: dict[str, Any],
+        handle_payload: dict[str, Any],
+    ) -> None:
+        """Insert or replace the record for a deployment.
 
-        handle_dict = dataclasses.asdict(handle)
-
+        Args:
+            deployment_name: Primary key of the record.
+            swarm_payload: The ``swarm`` column, without ``cfg``.
+            cfg_payload: The ``cfg`` column.
+            handle_payload: The ``serving_handle`` column.
+        """
+        session_factory = make_session_factory(cls._get_db_path())
         rec = SwarmRecord(
             deployment_name=deployment_name,
-            swarm=swarm_obj,
-            cfg=cfg_obj.model_dump(mode="json", by_alias=True, exclude_none=True),
-            serving_handle=handle_dict,
+            swarm=swarm_payload,
+            cfg=cfg_payload,
+            serving_handle=handle_payload,
         )
         with session_factory() as s:
-            # UPSERT semantics: merge by PK
             s.merge(rec)
             s.commit()
         logger.debug(f"State saved for swarm {deployment_name}.")
 
     @classmethod
-    def load(cls, deployment_name: str):
-        """Rehydrate a swarm from its persisted record.
+    def load_record(
+        cls, deployment_name: str
+    ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+        """Return the persisted ``(swarm, cfg, serving_handle)`` columns.
 
         Args:
             deployment_name: The deployment name to look up.
 
-        Returns:
-            A :class:`DomynLLMSwarm` with its serving handle adopted.
-
         Raises:
             JobNotFoundError: If no record exists for that name.
         """
-        from ... import DomynLLMSwarm  # avoid import cycles
-
         session_factory = make_session_factory(cls._get_db_path())
         with session_factory() as s:
             rec = s.get(SwarmRecord, deployment_name)
         if rec is None:
             raise JobNotFoundError(deployment_name)
+        return rec.swarm, rec.cfg, rec.serving_handle
 
-        return DomynLLMSwarm.from_record(rec.swarm, rec.cfg, rec.serving_handle)
-
-    def delete_record(self, deployment_name: str) -> None:
-        session_factory = make_session_factory(self._get_db_path())
+    @classmethod
+    def delete_record(cls, deployment_name: str) -> None:
+        session_factory = make_session_factory(cls._get_db_path())
         with session_factory() as s:
             rec = s.get(SwarmRecord, deployment_name)
             if rec:

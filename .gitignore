@@ -1,5 +1,7 @@
 output
 slurm
+!src/domyn_swarm/backends/slurm/
+!tests/backends/slurm/
 hosts.txt
 playground/
 

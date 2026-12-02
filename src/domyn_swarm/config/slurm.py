@@ -8,9 +8,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from domyn_swarm import utils
 from domyn_swarm.config.defaults import default_for
-from domyn_swarm.config.plan import DeploymentPlan
 from domyn_swarm.config.router import NginxRouter, RouterConfig
-from domyn_swarm.platform.protocols import ServingHandle
 
 _DCGM_DEFAULT_IMAGE = "nvcr.io/nvidia/k8s/dcgm-exporter:3.3.5-3.4.1-ubuntu22.04"
 
@@ -542,59 +540,3 @@ class SlurmConfig(BaseModel):
             if not segments[0].startswith("/"):
                 raise ValueError(f"invalid mount spec '{mount}': source must be an absolute path")
         return value
-
-    def build(self, cfg_ctx) -> DeploymentPlan:
-        """Builds the deployment plan for SLURM-based deployments."""
-        from domyn_swarm.backends.compute.slurm import SlurmComputeBackend
-        from domyn_swarm.backends.serving.slurm import SlurmServingBackend
-        from domyn_swarm.backends.serving.slurm_driver import SlurmDriver
-
-        driver = SlurmDriver(cfg=cfg_ctx)
-        serving = SlurmServingBackend(cfg=self, driver=driver)
-
-        def _make_compute(handle: ServingHandle) -> SlurmComputeBackend:
-            """Build the Slurm compute backend from a ready serving handle."""
-            lb_jobid = handle.meta.get("lb_jobid")
-            lb_node = handle.meta.get("lb_node")
-            if not lb_jobid or not lb_node:
-                raise RuntimeError(
-                    "Slurm serving handle is missing load-balancer metadata "
-                    f"(lb_jobid={lb_jobid!r}, lb_node={lb_node!r}); the endpoint "
-                    "is not ready."
-                )
-            return SlurmComputeBackend(cfg=self, lb_jobid=lb_jobid, lb_node=lb_node)
-
-        def _validate_handle(handle: ServingHandle) -> None:
-            """Reject a handle the Slurm serving backend could not query.
-
-            ``SlurmServingBackend.status()`` subscripts ``meta["jobid"]`` and
-            ``meta["lb_jobid"]`` directly, so a handle without them -- a state
-            record written before the jobs existed, say -- would blow up with a
-            bare KeyError deep inside ``status()`` instead of here. ``lb_node``
-            is not required: it appears only once the endpoint is ready.
-            """
-            if handle.meta.get("jobid") is None or handle.meta.get("lb_jobid") is None:
-                raise ValueError("State file does not contain valid job IDs")
-
-        serving_spec = self.model_dump(exclude_none=True) | cfg_ctx.model_dump(
-            include={
-                "replicas",
-                "nodes",
-                "gpus_per_replica",
-                "gpus_per_node",
-                "replicas_per_node",
-            },
-            exclude_none=True,
-        )
-
-        return DeploymentPlan(
-            name_hint="slurm",
-            serving=serving,
-            compute=None,
-            compute_factory=_make_compute,
-            handle_validator=_validate_handle,
-            serving_spec=serving_spec,
-            job_resources={},
-            extras={},
-            platform="slurm",
-        )

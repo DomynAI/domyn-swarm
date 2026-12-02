@@ -5,7 +5,7 @@ import types
 
 import pytest
 
-from domyn_swarm.platform.http_probe import HttpWaitError, get_url_status, wait_http_200
+from domyn_swarm.platform.http_probe import HttpWaitError, wait_http_200
 
 
 class DummyToken:
@@ -66,16 +66,6 @@ def test_wait_http_200_includes_token(monkeypatch):
     """Adds authorization headers when a token is configured."""
     seen_headers = {}
 
-    class DummySettings:
-        """Settings stub with API token."""
-
-        api_token = DummyToken()
-        vllm_api_key = None
-        singularityenv_vllm_api_key = None
-        resolved_api_token = DummyToken()
-
-    monkeypatch.setattr("domyn_swarm.platform.http_probe.get_settings", lambda: DummySettings())
-
     def _http_get(url, **kwargs):
         """Capture authorization headers."""
         seen_headers.update(kwargs.get("headers", {}))
@@ -84,21 +74,10 @@ def test_wait_http_200_includes_token(monkeypatch):
     wait_http_200(
         "http://example",
         timeout_s=1,
+        token=DummyToken(),
         poll_interval_s=0.0,
         now=lambda: 0.0,
         sleep=lambda _: None,
         http_get=_http_get,
     )
     assert seen_headers["Authorization"] == "Bearer secret"
-
-
-def test_get_url_status_handles_failure():
-    """Returns -1 when the HTTP request fails."""
-
-    def _http_get(url, **kwargs):
-        """Fake HTTP getter that raises a RequestException."""
-        import requests
-
-        raise requests.RequestException("nope")
-
-    assert get_url_status("http://example", http_get=_http_get) == -1

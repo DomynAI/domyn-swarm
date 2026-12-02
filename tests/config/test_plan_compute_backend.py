@@ -7,6 +7,7 @@ import pytest
 
 from domyn_swarm.config.slurm import SlurmConfig, SlurmEndpointConfig
 from domyn_swarm.config.swarm import DomynLLMSwarmConfig
+from domyn_swarm.deploy.plans import build_plan
 from domyn_swarm.platform.protocols import ComputeBackend, ServingHandle
 
 
@@ -55,7 +56,7 @@ def _ready_slurm_handle() -> ServingHandle:
 
 def test_slurm_plan_builds_a_real_compute_backend_from_the_handle() -> None:
     """The plan, not the swarm, turns a ready handle into a compute backend."""
-    plan = _slurm_cfg().build_plan()
+    plan = build_plan(_slurm_cfg())
 
     backend = plan.make_compute_backend(_ready_slurm_handle())
 
@@ -66,14 +67,14 @@ def test_slurm_plan_builds_a_real_compute_backend_from_the_handle() -> None:
 
 def test_slurm_plan_holds_no_placeholder_compute_backend() -> None:
     """Before a handle exists there is no compute backend, not a fake one."""
-    plan = _slurm_cfg().build_plan()
+    plan = build_plan(_slurm_cfg())
 
     assert plan.compute is None
 
 
 def test_slurm_plan_rejects_a_handle_without_lb_metadata() -> None:
     """A handle missing lb_jobid/lb_node fails loudly, naming what is missing."""
-    plan = _slurm_cfg().build_plan()
+    plan = build_plan(_slurm_cfg())
     incomplete = ServingHandle(id="1234", url="", meta={"jobid": 5678})
 
     with pytest.raises(RuntimeError, match="lb_jobid"):
@@ -97,7 +98,7 @@ def test_slurm_plan_rejects_a_persisted_handle_without_a_jobid() -> None:
     ``SlurmServingBackend.status()`` subscripts ``meta["jobid"]``, so a record
     without one has to be rejected before it is adopted.
     """
-    plan = _slurm_cfg().build_plan()
+    plan = build_plan(_slurm_cfg())
     no_jobid = ServingHandle(
         id="1234", url="http://lb:9003", meta={"lb_jobid": 1234, "lb_node": "n1"}
     )
@@ -108,6 +109,6 @@ def test_slurm_plan_rejects_a_persisted_handle_without_a_jobid() -> None:
 
 def test_plan_validation_accepts_a_ready_slurm_handle() -> None:
     """A complete handle passes validation without raising."""
-    plan = _slurm_cfg().build_plan()
+    plan = build_plan(_slurm_cfg())
 
     plan.validate_serving_handle(_ready_slurm_handle())

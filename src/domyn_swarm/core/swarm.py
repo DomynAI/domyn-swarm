@@ -5,9 +5,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import contextlib
+import dataclasses
 import logging
 import os
 from pathlib import Path
+import re
 from typing import TYPE_CHECKING, Any
 import uuid
 import warnings
@@ -21,14 +23,14 @@ from pydantic import (
 from ulid import ULID
 
 from domyn_swarm import utils
-from domyn_swarm.config.plan import DeploymentContext, DeploymentPlan
+from domyn_swarm.config.plan import DeploymentPlan
 from domyn_swarm.config.settings import get_settings
 from domyn_swarm.config.swarm import DomynLLMSwarmConfig
 from domyn_swarm.core.job_run import JobRunSpec
 from domyn_swarm.deploy.deployment import Deployment
+from domyn_swarm.deploy.plans import build_plan
 from domyn_swarm.helpers.io import to_path
 from domyn_swarm.helpers.logger import setup_logger
-from domyn_swarm.helpers.swarm import generate_swarm_name
 from domyn_swarm.platform.protocols import (
     ComputeBackend,
     JobHandle,
@@ -46,6 +48,27 @@ if TYPE_CHECKING:
     from domyn_swarm.jobs import SwarmJob
 
 logger = setup_logger(__name__, level=logging.INFO)
+
+
+# Backend limits
+_MAX_NAME = {"lepton": 36, "slurm": 63}
+_SAFE_DEFAULT_LIMIT = min(_MAX_NAME.values())
+
+
+def _slugify(s: str) -> str:
+    s = s.strip().lower()
+    s = re.sub(r"[^a-z0-9\-]+", "-", s)
+    s = re.sub(r"-{2,}", "-", s).strip("-")
+    return s or "swarm"
+
+
+def _generate_swarm_name(name: str, backend: str) -> str:
+    """Generate a unique swarm name by appending a short UUID to the given name."""
+    limit = _MAX_NAME.get(backend.lower(), _SAFE_DEFAULT_LIMIT)
+    suffix = str(ULID())[:10].lower()
+    max_slug_len = max(1, limit - 1 - len(suffix))
+    slug = _slugify(name)[:max_slug_len]
+    return f"{slug}-{suffix}"
 
 
 class DomynLLMSwarm(BaseModel):
@@ -79,8 +102,7 @@ class DomynLLMSwarm(BaseModel):
             the context manager. Useful for temporary deployments.
         serving_handle: Platform-specific handle for the serving deployment,
             carrying metadata such as job IDs, node assignments and status.
-        model: Name or path of the model being served. May be set after
-            initialization to switch models.
+        model: Name or path of the model being served, read from ``cfg``.
         preflight: Whether to check the config's filesystem paths before
             deploying. Off for sites where they are visible only from the
             compute nodes.
@@ -154,7 +176,7 @@ class DomynLLMSwarm(BaseModel):
     cfg: DomynLLMSwarmConfig
     name: str = Field(
         default_factory=lambda data: data.get(
-            "name", generate_swarm_name(data["cfg"].name, data["cfg"].backend.type)
+            "name", _generate_swarm_name(data["cfg"].name, data["cfg"].backend.type)
         ),
         description="Unique name for this swarm deployment",
     )
@@ -185,19 +207,8 @@ class DomynLLMSwarm(BaseModel):
     @computed_field
     @property
     def model(self) -> str:
-        """
-        The model name, either from the config or the job submission.
-        If not set, defaults to the config's model.
-        """
+        """The served model name, owned by ``cfg``."""
         return self.cfg.model
-
-    @model.setter
-    def model(self, value: str):
-        """
-        Setter for the model name. This allows setting the model after
-        the swarm has been created, e.g., when loading from a state file.
-        """
-        self.cfg.model = value
 
     @property
     def platform(self) -> str:
@@ -212,7 +223,6 @@ class DomynLLMSwarm(BaseModel):
     def model_post_init(self, __context: Any) -> None:
         """Wire up in-memory collaborators. Performs no I/O."""
         self._cleaned = False
-        self._state_mgr = SwarmStateManager(self)
 
     def ensure_directories(self) -> None:
         """Create this swarm's on-disk layout. Idempotent.
@@ -244,12 +254,9 @@ class DomynLLMSwarm(BaseModel):
             RuntimeError: If the config carries no backend, so no plan exists.
         """
         if self._plan_cache is None:
-            plan = self.cfg.get_deployment_plan()
-            if plan is None and self.cfg.backend is not None:
-                plan = self.cfg.build_plan()
-            if plan is None:
+            if self.cfg.backend is None:
                 raise RuntimeError("Swarm config has no backend, so no plan can be built")
-            self._plan_cache = plan
+            self._plan_cache = build_plan(self.cfg)
         return self._plan_cache
 
     @property
@@ -285,15 +292,7 @@ class DomynLLMSwarm(BaseModel):
 
         assert self._deployment is not None
 
-        serving_spec = dict(self._plan.serving_spec, swarm_directory=self.swarm_dir)
-        ctx = DeploymentContext(
-            serving_spec=serving_spec,
-            job_resources=self._plan.job_resources,
-            extras=self._plan.extras | {"swarm_directory": str(self.swarm_dir)},
-            timeout_s=self._plan.timeout_s or self.cfg.wait_endpoint_s,
-            shared_env=self._plan.shared_env,
-            image=self._plan.image,
-        )
+        ctx = self._plan.context(self.swarm_dir, self.cfg.wait_endpoint_s)
 
         logger.info(f"Creating deployment [cyan]{self.name}[/cyan] on {self.platform}...")
 
@@ -352,8 +351,17 @@ class DomynLLMSwarm(BaseModel):
         Args:
             deployment_name (str): Deployment name.
         """
+        handle = self.serving_handle
+        if handle is None:
+            raise ValueError("Null Serving handle")
+
         self.cfg.persist(self.swarm_dir / "config.yaml")
-        self._state_mgr.save(deployment_name)
+        SwarmStateManager.save(
+            deployment_name,
+            self.model_dump(mode="json", exclude={"cfg": True}, by_alias=True, exclude_none=True),
+            self.cfg.model_dump(mode="json", by_alias=True, exclude_none=True),
+            dataclasses.asdict(handle),
+        )
 
     @classmethod
     def from_state(cls, deployment_name: str) -> DomynLLMSwarm:
@@ -365,7 +373,7 @@ class DomynLLMSwarm(BaseModel):
         Returns:
             DomynLLMSwarm: Loaded swarm.
         """
-        return SwarmStateManager.load(deployment_name)
+        return cls.from_record(*SwarmStateManager.load_record(deployment_name))
 
     @classmethod
     def from_record(
@@ -410,7 +418,7 @@ class DomynLLMSwarm(BaseModel):
         Args:
             deployment_name (str): Deployment name.
         """
-        self._state_mgr.delete_record(self.name)
+        SwarmStateManager.delete_record(self.name)
 
     def _record_job_submission(
         self,
@@ -822,37 +830,26 @@ class DomynLLMSwarm(BaseModel):
     def _compose_runtime(self, extra_env: dict | None = None):
         """Build interpreter/image/resources/env in one place."""
         self._deployment.ensure_ready()
-        compute = self._require_compute_backend()
-        python_interpreter = compute.default_python(self.cfg)
-        image = (
-            self._plan.image
-            if self._plan and self._plan.image
-            else compute.default_image(self.cfg.backend)
-        )
-        resources = self._merge_resources(
-            compute.default_resources(self.cfg.backend),
-            self._plan.job_resources if self._plan else None,
-            None,
-        )
+        defaults = self._require_compute_backend().job_defaults(self.cfg)
+        plan = self._plan
+        image = plan.image or defaults.image
+        resources = self._merge_resources(defaults.resources, plan.job_resources, None)
 
         env = {
             "ENDPOINT": self.endpoint,
             "MODEL": self.model,
         }
-        if self._plan and self._plan.shared_env:
-            env.update(self._plan.shared_env)
+        env.update(plan.shared_env)
         # Global backend env from config
         if getattr(self.cfg, "backend", None) and getattr(self.cfg.backend, "env", None):
             env.update(self.cfg.backend.env)  # type: ignore[attr-defined]
         # Backend-specific overrides
-        overrides = compute.default_env(self.cfg)
-        if overrides:
-            env.update(overrides)
+        env.update(defaults.env)
         # Call-site extras
         if extra_env:
             env.update(extra_env)
 
-        return str(python_interpreter), image, resources, env
+        return str(defaults.python), image, resources, env
 
     @staticmethod
     def _merge_resources(

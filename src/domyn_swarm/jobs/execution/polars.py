@@ -19,15 +19,9 @@ from domyn_swarm.data.backends.base import DataBackend
 from domyn_swarm.jobs.api.base import OutputJoinMode, SwarmJob
 from domyn_swarm.jobs.api.runner import normalize_batch_outputs
 from domyn_swarm.jobs.execution.arrow import _join_arrow_outputs, _merge_shard_outputs
-from domyn_swarm.jobs.io.checkpointing import (
-    _shard_filename,
-    _shard_store_uri,
-    _validate_checkpoint_store,
-    _validate_sharded_execution,
-    load_global_done_ids,
-)
-from domyn_swarm.jobs.io.columns import _require_column_names, _validate_required_id
-from domyn_swarm.jobs.io.sharding import shard_indices_by_id
+from domyn_swarm.jobs.io.checkpointing import CheckpointLayout
+from domyn_swarm.jobs.io.columns import require_id_column
+from domyn_swarm.jobs.io.sharding import shard_indices_by_id, shard_output_filename
 
 if TYPE_CHECKING:
     import polars as pl
@@ -554,7 +548,7 @@ async def run_polars_job(
         Backend-native output (polars DataFrame) or None when outputs are written directly
         to a parquet file (shard output) or streamed to a directory target.
     """
-    _validate_checkpoint_store(checkpointing, store_uri)
+    CheckpointLayout(checkpointing, store_uri)
     if shard_output and not checkpointing:
         raise ValueError("shard_output requires checkpointing to be enabled.")
 
@@ -634,8 +628,8 @@ def _validate_polars_inputs(
             if id_col not in data.collect_schema().names():
                 raise ValueError(f"Missing required id column: {id_col}")
         else:
-            _validate_required_id(data, id_col)
-    _validate_checkpoint_store(checkpointing, store_uri)
+            require_id_column(data, id_col)
+    CheckpointLayout(checkpointing, store_uri)
 
 
 def _ensure_polars_id(data: Any, id_col: str) -> Any:
@@ -650,10 +644,7 @@ def _ensure_polars_id(data: Any, id_col: str) -> Any:
     """
     import polars as pl
 
-    if isinstance(data, pl.LazyFrame):
-        names = data.collect_schema().names()
-    else:
-        names = _require_column_names(data)
+    names = data.collect_schema().names() if isinstance(data, pl.LazyFrame) else list(data.columns)
     if id_col not in names:
         return data.with_row_index(id_col)
     return data
@@ -733,7 +724,7 @@ async def _run_polars(
             and output_path is not None
             and (output_path.is_dir() or output_path.suffix == "")
         ):
-            output_path = output_path / _shard_filename(0, 1)
+            output_path = output_path / shard_output_filename(0, 1)
         return await _run_polars_single(
             job_factory=job_factory,
             backend=backend,
@@ -757,7 +748,8 @@ async def _run_polars(
                 "shard_output requires output_path to be a directory when running with nshards>1."
             )
 
-    _validate_sharded_execution(checkpointing)
+    layout = CheckpointLayout(checkpointing, store_uri)
+    layout.require_sharded()
     if shard_mode not in {"id", "index"}:
         raise ValueError(f"Unsupported shard_mode: {shard_mode}")
     data = _ensure_polars_id(data, id_col)
@@ -782,10 +774,7 @@ async def _run_polars(
     # checkpoint layout. They diverge only when `nshards` changed, where a moved
     # id is reprocessed in its new shard rather than dropped from the output.
     if global_resume and checkpointing and not shard_output:
-        if store_uri is None:
-            raise ValueError("store_uri is required when global_resume is enabled.")
-        done_ids = load_global_done_ids(
-            store_uri=store_uri,
+        done_ids = layout.done_ids(
             id_col=id_col,
             nshards=nshards,
             store_factory=ArrowShardStore,
@@ -988,15 +977,14 @@ async def _run_polars_sharded(
         shard_starts = list(range(len(indices)))
 
     async def _one(i: int, start: int):
-        assert store_uri is not None
         sub = _slice(start)
-        su = _shard_store_uri(store_uri, i)
+        su = CheckpointLayout(checkpointing, store_uri).shard_uri(i)
         out_file = None
         if shard_output:
             if output_path is None:
                 raise ValueError("shard_output requires an output directory.")
             output_path.mkdir(parents=True, exist_ok=True)
-            out_file = output_path / _shard_filename(i, nshards)
+            out_file = output_path / shard_output_filename(i, nshards)
         return await run_polars_job(
             job_factory,
             backend,

@@ -404,3 +404,31 @@ def test_a_provider_param_sharing_a_prefix_with_a_field_is_not_called_a_typo(
     with pytest.raises(TypeError) as excinfo:
         _Plain(model="m", max_tokens=256)
     assert "did you mean" not in str(excinfo.value)
+
+
+def test_runtime_defaults_fill_only_empty_fields_and_count_as_set() -> None:
+    config = JobConfig(model="m", name="given")
+
+    resolved = config.with_runtime_defaults(name="Fallback", endpoint="http://e")
+
+    assert resolved.name == "given"
+    assert resolved.endpoint == "http://e"
+    assert {"name", "endpoint"} <= resolved.model_fields_set
+    assert resolved.merged_with(max_concurrency=3).endpoint == "http://e"
+    assert config.endpoint is None
+
+
+def test_resolved_name_survives_merged_with() -> None:
+    resolved = JobConfig(model="m").with_runtime_defaults(name="Fallback", endpoint="http://e")
+
+    assert "name" in resolved.model_fields_set
+    assert resolved.merged_with(max_concurrency=3).name == "Fallback"
+
+
+def test_runtime_defaults_do_not_share_mutable_state() -> None:
+    config = JobConfig(model="m", request_params={"a": 1})
+
+    resolved = config.with_runtime_defaults(name="N", endpoint="http://e")
+    resolved.request_params["a"] = 2
+
+    assert config.request_params == {"a": 1}

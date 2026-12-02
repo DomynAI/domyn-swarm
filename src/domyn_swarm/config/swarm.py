@@ -9,7 +9,6 @@ from typing import Annotated, Any
 from pydantic import (
     BaseModel,
     Field,
-    PrivateAttr,
     StringConstraints,
     field_validator,
     model_validator,
@@ -19,7 +18,6 @@ import yaml
 from domyn_swarm import utils
 from domyn_swarm.config.backend import BackendConfig
 from domyn_swarm.config.defaults import default_for
-from domyn_swarm.config.plan import DeploymentPlan, PlanBuilder
 from domyn_swarm.config.settings import get_settings
 from domyn_swarm.config.watchdog import WatchdogConfig
 from domyn_swarm.helpers.io import to_path
@@ -34,8 +32,7 @@ class DomynLLMSwarmConfig(BaseModel):
     """Validated configuration for one serving swarm.
 
     Field descriptions are the canonical user-facing reference for individual
-    settings. Use `read` and `persist` for YAML-backed configuration and
-    `build_plan` to resolve the configured serving and compute backends.
+    settings. Use `read` and `persist` for YAML-backed configuration.
     """
 
     # model / revision --------------------------------------------------------
@@ -129,7 +126,6 @@ class DomynLLMSwarmConfig(BaseModel):
     backend: BackendConfig | None = Field(
         description="Backend configuration for the swarm",
     )
-    _plan: DeploymentPlan | None = PrivateAttr(default=None)
 
     env: dict[str, str] | None = Field(
         default=None,
@@ -143,15 +139,6 @@ class DomynLLMSwarmConfig(BaseModel):
             "Watchdog settings governing how the spawned vLLM replicas are monitored and restarted."
         ),
     )
-
-    # Convenience accessor
-    def get_deployment_plan(self) -> DeploymentPlan | None:
-        return self._plan
-
-    def build_plan(self) -> DeploymentPlan:
-        builder = PlanBuilder(self)
-        self._plan = builder.build()
-        return self._plan
 
     @field_validator("backend")
     @classmethod

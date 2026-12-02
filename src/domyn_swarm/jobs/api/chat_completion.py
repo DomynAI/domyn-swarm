@@ -2,16 +2,47 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from collections.abc import Mapping
+import math
 from typing import Any
 
 from openai.types.chat import ChatCompletionAssistantMessageParam, ChatCompletionMessageParam
 from openai.types.chat.chat_completion import ChatCompletion, Choice
 from pydantic import model_validator
 
-from domyn_swarm.helpers.data import compute_perplexity_metrics, extract_token_logprobs
 from domyn_swarm.jobs.api.base import SwarmJob
 from domyn_swarm.jobs.api.config import JobConfig
 from domyn_swarm.jobs.api.session import new_session_id, session_request_options
+
+
+def _compute_perplexity(logprobs: list[float]) -> float:
+    """
+    Given the list of logprobs from the output of the model
+    compute the perplexity score
+    """
+    if not logprobs:
+        return float("inf")  # Avoid div by zero
+    avg_neg_logprob = -sum(logprobs) / len(logprobs)
+    return math.exp(avg_neg_logprob)
+
+
+def extract_token_logprobs(choice: Choice) -> list[float]:
+    """
+    Given a Choice with logprobs.content, pull out all the non-None logprobs.
+    """
+    if not (choice.logprobs and choice.logprobs.content):
+        return []
+    return [tl.logprob for tl in choice.logprobs.content if tl.logprob is not None]
+
+
+def compute_perplexity_metrics(
+    token_logprobs: list[float], bottom_k: int = 50
+) -> tuple[float, float]:
+    """
+    Returns (perplexity, bottom_k_perplexity).
+    """
+    perp = _compute_perplexity(token_logprobs)
+    bottom_perp = _compute_perplexity(sorted(token_logprobs)[:bottom_k])
+    return perp, bottom_perp
 
 
 def _extract_reasoning_content(message: Any) -> Any | None:

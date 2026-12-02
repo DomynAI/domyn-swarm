@@ -8,7 +8,8 @@ import pytest
 
 from domyn_swarm.data.backends.registry import get_backend
 from domyn_swarm.jobs.api.base import OutputJoinMode
-from domyn_swarm.jobs.execution.frame_ops import PandasFrameOps, ShardSpec
+from domyn_swarm.jobs.execution.frame_ops import ShardSpec
+from domyn_swarm.jobs.execution.pandas import PandasFrameOps
 from domyn_swarm.jobs.execution.pipeline import run_sharded_pipeline
 
 

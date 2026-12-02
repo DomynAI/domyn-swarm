@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 import importlib
 import logging
 import sys
@@ -92,12 +93,6 @@ class _LazyDomynLLMSwarm:
 
 class _LazySwarmStateManager:
     """Proxy for state-manager class methods used by the root CLI commands."""
-
-    def load(self, *args, **kwargs):
-        """Load a saved swarm record."""
-        from ..core.state.state_manager import SwarmStateManager
-
-        return SwarmStateManager.load(*args, **kwargs)
 
     def list_by_base_name(self, *args, **kwargs):
         """List swarm names matching a configured base name."""
@@ -232,8 +227,9 @@ def launch_up(
     Launch a swarm allocation with the given configuration.
     The configuration must be provided as a YAML file.
     """
-    from domyn_swarm.backends.serving.slurm_readiness import SwarmReplicaFailure
-    from domyn_swarm.config.preflight import check_config_paths, format_path_problems
+    from domyn_swarm.backends.slurm.readiness import SwarmReplicaFailure
+    from domyn_swarm.config.preflight import check_config_paths
+    from domyn_swarm.exceptions import SwarmConfigPathError
 
     cfg = _load_swarm_config(config, replicas=replicas)
 
@@ -241,7 +237,7 @@ def launch_up(
         problems = check_config_paths(cfg)
         if problems:
             source = getattr(config, "name", None)
-            typer.echo(format_path_problems(problems, source=source), err=True)
+            typer.echo(SwarmConfigPathError(problems).report(source=source), err=True)
             raise typer.Exit(code=2)
 
     swarm_ctx = DomynLLMSwarm(cfg=cfg, preflight=not skip_preflight)
@@ -299,14 +295,13 @@ def check_status(
     This command will read the DB and print the status of the swarm allocation.
     If a name is provided, it will check the status of that specific allocation.
     """
-    from domyn_swarm.core.state.watchdog import read_swarm_summary
-    from domyn_swarm.runtime.status import read_replica_statuses
+    from domyn_swarm.runtime.status import read_replica_statuses, read_swarm_summary
 
     fmt = output.lower()
     if fmt not in {"table", "json"}:
         raise typer.BadParameter("--output must be 'table' or 'json'")
 
-    swarm = SwarmStateManager.load(deployment_name=name)
+    swarm = DomynLLMSwarm.from_state(deployment_name=name)
     if swarm.serving_handle is None:
         raise ValueError("Swarm does not have a serving handle.")
 
@@ -369,6 +364,60 @@ def _router_type(swarm) -> str | None:
 
     backend = swarm.cfg.backend
     return backend.endpoint.router.type if isinstance(backend, SlurmConfig) else None
+
+
+def _parse_slurm_time_limit(value: str) -> timedelta | None:
+    """Parse a Slurm ``time_limit`` string into a ``timedelta``.
+
+    Accepts the formats documented in ``sbatch(1)``:
+    ``minutes``, ``minutes:seconds``, ``hours:minutes:seconds``,
+    ``days-hours``, ``days-hours:minutes``, ``days-hours:minutes:seconds``.
+    Returns ``None`` if the input cannot be parsed.
+    """
+    if not value or not isinstance(value, str):
+        return None
+    s = value.strip()
+    if not s:
+        return None
+
+    days = 0
+    if "-" in s:
+        d_str, _, rest = s.partition("-")
+        try:
+            days = int(d_str)
+        except ValueError:
+            return None
+        s = rest
+
+    parts = s.split(":") if s else []
+    try:
+        nums = [int(p) for p in parts] if parts else []
+    except ValueError:
+        return None
+
+    hours = minutes = seconds = 0
+    if "-" in value:
+        # days-hours[:minutes[:seconds]]
+        if len(nums) == 1:
+            hours = nums[0]
+        elif len(nums) == 2:
+            hours, minutes = nums
+        elif len(nums) == 3:
+            hours, minutes, seconds = nums
+        else:
+            return None
+    else:
+        # minutes | minutes:seconds | hours:minutes:seconds
+        if len(nums) == 1:
+            minutes = nums[0]
+        elif len(nums) == 2:
+            minutes, seconds = nums
+        elif len(nums) == 3:
+            hours, minutes, seconds = nums
+        else:
+            return None
+
+    return timedelta(days=days, hours=hours, minutes=minutes, seconds=seconds)
 
 
 def _build_status_json(
@@ -445,10 +494,8 @@ def _build_status_json(
         started_at_iso = started_at.isoformat()
 
         if swarm.platform == "slurm":
-            from ..helpers.slurm import parse_slurm_time_limit
-
             time_limit = getattr(swarm.cfg.backend, "time_limit", None)
-            delta = parse_slurm_time_limit(time_limit) if time_limit else None
+            delta = _parse_slurm_time_limit(time_limit) if time_limit else None
             if delta is not None:
                 expires_at_iso = (started_at + delta).isoformat()
 
@@ -509,7 +556,7 @@ def down_by_name(name: str, yes: bool) -> None:
         >>> down_by_name("my-swarm", yes=True)
         # Will shut down without confirmation
     """
-    swarm = SwarmStateManager.load(deployment_name=name)
+    swarm = DomynLLMSwarm.from_state(deployment_name=name)
     serving_status = swarm.status()
     if serving_status.phase == "RUNNING" and not yes:
         confirm = typer.confirm(f"Are you sure you want to shut down the running swarm {name}?")

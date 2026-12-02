@@ -47,13 +47,9 @@ jobs against them with retries and checkpointing.
 
 ### Platform backends
 
-- Slurm serving and driver: `src/domyn_swarm/backends/serving/slurm.py` and
-  `src/domyn_swarm/backends/serving/slurm_driver.py`.
-- Slurm readiness: `src/domyn_swarm/backends/serving/slurm_readiness.py`.
-- Slurm compute and command construction: `src/domyn_swarm/backends/compute/`
-  and `src/domyn_swarm/backends/serving/srun_builder.py`.
-- Lepton serving and compute: `src/domyn_swarm/backends/serving/lepton.py` and
-  `src/domyn_swarm/backends/compute/lepton.py`.
+- Slurm serving, compute, and command construction: `src/domyn_swarm/backends/slurm/`.
+- Lepton serving and compute: `src/domyn_swarm/backends/lepton/`.
+- Deployment plan dispatch: `src/domyn_swarm/deploy/plans.py`.
 
 ### Jobs
 
@@ -70,7 +66,7 @@ jobs against them with retries and checkpointing.
 ### Configuration and persistence
 
 - Main YAML schema: `src/domyn_swarm/config/swarm.py`.
-- Backend schemas and deployment plan builder: `src/domyn_swarm/config/`.
+- Backend schemas: `src/domyn_swarm/config/`.
 - Submit-time filesystem checks: `src/domyn_swarm/config/preflight.py`.
 - Local state schema and CRUD: `src/domyn_swarm/core/state/`.
 - Alembic migrations:

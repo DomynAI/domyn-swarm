@@ -30,11 +30,10 @@ def exit_on_config_path_error(*, source: str | None = None) -> Iterator[None]:
     Raises:
         typer.Exit: With :data:`CONFIG_ERROR_EXIT_CODE` when a path is unusable.
     """
-    from domyn_swarm.config.preflight import format_path_problems
     from domyn_swarm.exceptions import SwarmConfigPathError
 
     try:
         yield
     except SwarmConfigPathError as exc:
-        typer.echo(format_path_problems(exc.problems, source=source), err=True)
+        typer.echo(exc.report(source=source), err=True)
         raise typer.Exit(code=CONFIG_ERROR_EXIT_CODE) from exc

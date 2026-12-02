@@ -9,7 +9,7 @@ import pytest
 
 from domyn_swarm.config.slurm import SlurmConfig, SlurmEndpointConfig
 from domyn_swarm.config.swarm import DomynLLMSwarmConfig
-from domyn_swarm.core.state.db import make_session_factory
+from domyn_swarm.core.state.db import DB_NAME, make_session_factory
 from domyn_swarm.core.state.models import JobRecord, SwarmRecord
 from domyn_swarm.core.state.state_manager import SwarmStateManager
 from domyn_swarm.core.swarm import DomynLLMSwarm
@@ -28,7 +28,7 @@ def _init_schema(db_path: Path) -> None:
 @pytest.fixture
 def db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Point SwarmStateManager at a temporary SQLite DB with the schema created."""
-    path = tmp_path / SwarmStateManager.DB_NAME
+    path = tmp_path / DB_NAME
     monkeypatch.setattr(SwarmStateManager, "_get_db_path", classmethod(lambda cls: path))
     _init_schema(path)
     return path
@@ -75,7 +75,7 @@ def slurm_cfg(tmp_path: Path) -> DomynLLMSwarmConfig:
 @pytest.fixture
 def swarm(db_path: Path, slurm_cfg: DomynLLMSwarmConfig) -> DomynLLMSwarm:
     """A deployed-looking swarm wired to the temporary state DB."""
-    return DomynLLMSwarm(
+    swarm = DomynLLMSwarm(
         name="swarm",
         cfg=slurm_cfg,
         serving_handle=ServingHandle(
@@ -92,6 +92,8 @@ def swarm(db_path: Path, slurm_cfg: DomynLLMSwarmConfig) -> DomynLLMSwarm:
         endpoint="http://lb:9003",
         delete_on_exit=True,
     )
+    swarm.ensure_directories()
+    return swarm
 
 
 def test_platform_is_public(swarm: DomynLLMSwarm) -> None:
@@ -106,7 +108,7 @@ def test_saved_swarm_reports_its_platform_in_list_all(swarm: DomynLLMSwarm) -> N
     `_platform` was a PrivateAttr, so it never reached the persisted payload
     that list_all() read it back out of.
     """
-    swarm._state_mgr.save(deployment_name="swarm")
+    swarm._persist("swarm")
 
     rows = SwarmStateManager.list_all()
     row = next(r for r in rows if r["deployment_name"] == "swarm")
@@ -147,9 +149,9 @@ def test_serving_status_on_an_undeployed_swarm_is_unknown(
 
 def test_from_record_builds_a_complete_swarm(swarm: DomynLLMSwarm) -> None:
     """Rehydration produces a finished object, not one to be back-filled."""
-    swarm._state_mgr.save(deployment_name="swarm")
+    swarm._persist("swarm")
 
-    loaded = SwarmStateManager.load(deployment_name="swarm")
+    loaded = DomynLLMSwarm.from_state("swarm")
 
     assert loaded.serving_handle is not None
     assert loaded.serving_handle.id == "1234"
@@ -167,15 +169,15 @@ def test_down_stops_a_swarm_whose_endpoint_never_became_ready(
     The load balancer reports its node only once it is healthy, so a swarm whose
     replicas crash at startup is persisted without one.
     """
-    from domyn_swarm.backends.serving import slurm as slurm_serving
+    from domyn_swarm.backends.slurm.driver import SlurmDriver
 
     assert swarm.serving_handle is not None
     del swarm.serving_handle.meta["lb_node"]
-    swarm._state_mgr.save(deployment_name="swarm")
+    swarm._persist("swarm")
     cancelled: list[str] = []
-    monkeypatch.setattr(slurm_serving, "_cancel_slurm", cancelled.append)
+    monkeypatch.setattr(SlurmDriver, "cancel", lambda self, jobid: cancelled.append(jobid))
 
-    SwarmStateManager.load(deployment_name="swarm").down()
+    DomynLLMSwarm.from_state("swarm").down()
 
     assert cancelled == ["5678", "1234"]
     assert all(r["deployment_name"] != "swarm" for r in SwarmStateManager.list_all())
@@ -231,10 +233,10 @@ def test_from_record_rejects_an_incoherent_slurm_record(swarm: DomynLLMSwarm) ->
     """
     assert swarm.serving_handle is not None
     swarm.serving_handle.meta["jobid"] = None
-    swarm._state_mgr.save(deployment_name="swarm")
+    swarm._persist("swarm")
 
     with pytest.raises(ValueError, match="job IDs"):
-        SwarmStateManager.load(deployment_name="swarm")
+        DomynLLMSwarm.from_state("swarm")
 
 
 def test_construction_creates_no_directories(
@@ -280,7 +282,7 @@ def test_construction_imports_no_serving_backend(
     script = (
         "import sys;"
         "import domyn_swarm.core.swarm as m;"
-        "assert 'domyn_swarm.backends.serving.slurm' not in sys.modules, "
+        "assert 'domyn_swarm.backends.slurm.serving' not in sys.modules, "
         "'serving backend imported at module load'"
     )
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)

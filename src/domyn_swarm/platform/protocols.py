@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 import sys
 from typing import Any, Protocol, runtime_checkable
@@ -95,12 +95,9 @@ class JobHandle:
     status: JobStatus
     meta: dict[str, Any]
 
-    def get_pid(self) -> int | None:
-        """Return the detached process ID when available.
-
-        Returns:
-            The process ID stored in ``meta["pid"]`` if parseable, else ``None``.
-        """
+    @property
+    def pid(self) -> int | None:
+        """Detached process ID from ``meta["pid"]``, or ``None`` if unset or not an integer."""
         pid = self.meta.get("pid")
         if isinstance(pid, int):
             return pid
@@ -111,26 +108,11 @@ class JobHandle:
                 return None
         return None
 
-    def get_external_id(self) -> str | None:
-        """Return provider-specific external ID when available.
-
-        Returns:
-            The external identifier from ``meta["external_id"]`` if present.
-        """
-        external_id = self.meta.get("external_id")
-        if external_id is None:
-            return None
-        return str(external_id)
-
-    @property
-    def pid(self) -> int | None:
-        """Convenience property for detached process ID."""
-        return self.get_pid()
-
     @property
     def external_id(self) -> str | None:
-        """Convenience property for provider external ID."""
-        return self.get_external_id()
+        """Provider-specific identifier from ``meta["external_id"]``, if present."""
+        external_id = self.meta.get("external_id")
+        return None if external_id is None else str(external_id)
 
 
 @dataclass
@@ -173,6 +155,16 @@ class ServingBackend(Protocol):
     def status(self, handle: ServingHandle) -> ServingStatus: ...
 
 
+@dataclass(frozen=True)
+class JobDefaults:
+    """Runtime defaults for a job submitted to a compute backend."""
+
+    python: str
+    image: str | None = None
+    resources: dict | None = None
+    env: dict[str, str] = field(default_factory=dict)
+
+
 @runtime_checkable
 class ComputeBackend(Protocol):
     """Run a container/command targeting a given endpoint.
@@ -200,27 +192,14 @@ class ComputeBackend(Protocol):
 
     def probe(self, handle: JobHandle) -> JobProbe: ...
 
-    def default_python(self, cfg) -> str: ...
-
-    def default_image(self, cfg) -> str | None: ...
-
-    def default_resources(self, cfg) -> dict | None: ...
-
-    def default_env(self, cfg) -> dict[str, str]: ...
+    def job_defaults(self, cfg) -> JobDefaults:
+        """Return the runtime defaults for the given swarm configuration."""
+        ...
 
 
 class DefaultComputeMixin:
-    def default_python(self, cfg) -> str:
-        return sys.executable
-
-    def default_image(self, cfg) -> str | None:
-        return None
-
-    def default_resources(self, cfg) -> dict | None:
-        return None
-
-    def default_env(self, cfg) -> dict[str, str]:
-        return {}
+    def job_defaults(self, cfg) -> JobDefaults:
+        return JobDefaults(python=sys.executable)
 
     def probe(self, handle: JobHandle) -> JobProbe:
         """Return current handle status when backend probing is unavailable.

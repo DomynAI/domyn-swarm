@@ -7,14 +7,17 @@ from types import SimpleNamespace
 
 import pytest
 
+from domyn_swarm.config.plan import DeploymentPlan
 from domyn_swarm.core.job_run import JobRunSpec
 import domyn_swarm.core.swarm as mod
 from domyn_swarm.core.swarm import DomynLLMSwarm
 from domyn_swarm.deploy.deployment import Deployment
 from domyn_swarm.platform.protocols import (
+    JobDefaults,
     JobHandle,
     JobProbe,
     JobStatus,
+    ServingHandle,
     ServingPhase,
 )
 
@@ -26,23 +29,22 @@ from domyn_swarm.platform.protocols import (
 class FakeStateMgr:
     last_created = None
     last_updated = None
-
-    def __init__(self, swarm):
-        self.swarm = swarm
-        self.saved = 0
-        self.deleted = 0
-        self.created_jobs = []
-        self.updated_jobs = []
-
-    def save(self, deployment_name: str):
-        self.saved += 1
+    saved = 0
+    deleted = 0
+    record = None
 
     @classmethod
-    def load(cls, deployment_name: str):
-        return SimpleNamespace(loaded=True, deployment_name=deployment_name)
+    def save(cls, deployment_name, swarm_payload, cfg_payload, handle_payload):
+        cls.saved += 1
 
-    def delete_record(self, name: str):
-        self.deleted += 1
+    @classmethod
+    def load_record(cls, deployment_name: str):
+        cls.record = deployment_name
+        return {"name": deployment_name}, {"cfg": 1}, {"handle": 1}
+
+    @classmethod
+    def delete_record(cls, name: str):
+        cls.deleted += 1
 
     @classmethod
     def create_job(cls, **kwargs):
@@ -67,8 +69,7 @@ class FakeDeployment:
     def up(self, name, ctx):
         spec = {k: str(v) for k, v in ctx.serving_spec.items()}  # make a copy
         self.up_calls.append((name, json.loads(json.dumps(spec)), ctx))
-        # Return a ServingHandle-like object (the code only needs .id, .url, .meta)
-        return SimpleNamespace(id=name, url="http://host:9000", meta={"name": name})
+        return ServingHandle(id=name, url="http://host:9000", meta={"name": name})
 
     def run(
         self,
@@ -104,54 +105,30 @@ class FakeDeployment:
 
     def wait_ready(self, timeout_s, *, extras=None):
         self.ensure_ready_calls += 1
-        return SimpleNamespace(id="ready", url="http://ready:9000", meta={"name": "ready"})
+        return ServingHandle(id="ready", url="http://ready:9000", meta={"name": "ready"})
 
 
 class FakeComputeBackend:
-    def __init__(self):
-        self.default_python_called = 0
-        self.default_image_called = 0
-        self.default_resources_called = 0
-        self.default_env_called = 0
+    def __init__(self, resources=None):
+        self.resources = resources if resources is not None else {"shape": "gpu.1x"}
 
-    def default_python(self, cfg):
-        self.default_python_called += 1
-        return "python"
-
-    def default_image(self, cfg):
-        self.default_image_called += 1
-        return "repo/image:tag"
-
-    def default_resources(self, cfg):
-        self.default_resources_called += 1
-        return {"shape": "gpu.1x"}
-
-    def default_env(self, cfg):
-        self.default_env_called += 1
-        return {"A": "B"}
+    def job_defaults(self, cfg):
+        return JobDefaults(
+            python="python", image="repo/image:tag", resources=self.resources, env={"A": "B"}
+        )
 
 
-class FakePlan:
-    def __init__(self, platform="lepton", compute=None, compute_factory=None):
-        self.platform = platform
-        self.serving = SimpleNamespace()
-        self.compute = compute if compute is not None else FakeComputeBackend()
-        self.compute_factory = compute_factory
-        self.serving_spec = {"replicas": 1, "resource_shape": "gpu.4xh200"}
-        self.name_hint = platform
-        self.extras = {}
-        self.job_resources = {}
-        self.shared_env = {}
-        self.image = None
-        self.timeout_s = None
-
-    def make_compute_backend(self, handle):
-        """Mirror `DeploymentPlan.make_compute_backend` for delegation tests."""
-        if self.compute_factory is not None:
-            return self.compute_factory(handle)
-        if self.compute is not None:
-            return self.compute
-        raise RuntimeError(f"Platform {self.platform!r} supplies no compute backend")
+def fake_plan(platform="lepton", compute_factory=None):
+    return DeploymentPlan(
+        name_hint=platform,
+        platform=platform,
+        serving=SimpleNamespace(),
+        compute=FakeComputeBackend(),
+        compute_factory=compute_factory,
+        serving_spec={"replicas": 1, "resource_shape": "gpu.4xh200"},
+        job_resources={},
+        extras={},
+    )
 
 
 # ---------------------------
@@ -163,6 +140,10 @@ class FakePlan:
 def patch_state_mgr(monkeypatch):
     # Replace SwarmStateManager in the module with our fake
     monkeypatch.setattr(mod, "SwarmStateManager", FakeStateMgr)
+    FakeStateMgr.saved = 0
+    FakeStateMgr.deleted = 0
+    FakeStateMgr.record = None
+    monkeypatch.setattr(DomynLLMSwarm, "model_dump", lambda self, **kwargs: {})
     yield
 
 
@@ -181,8 +162,6 @@ def patch_to_path(monkeypatch):
 
 @pytest.fixture
 def cfg_stub(tmp_path):
-    # Minimal cfg: must provide .model, .wait_endpoint_s,
-    # .get_deployment_plan(), and optional .backend.env
     stub = SimpleNamespace(
         name="name",
         model="m1",
@@ -190,12 +169,12 @@ def cfg_stub(tmp_path):
         backend=SimpleNamespace(env={"X": "Y"}, type="lepton"),
         home_directory=tmp_path,
     )
-    stub.get_deployment_plan = lambda: FakePlan(platform="lepton")
     stub.persist = lambda path: None
+    stub.model_dump = lambda **kwargs: {}
     return stub
 
 
-def make_swarm(cfg):
+def make_swarm(cfg, plan=None):
     """
     Create a DomynLLMSwarm instance using model_construct to avoid
     pydantic validations and then manually inject plan/deployment/state.
@@ -213,12 +192,11 @@ def make_swarm(cfg):
         serving_handle=None,
     )
     # Inject state mgr and deployment based on plan, pre-empting the lazy build
-    plan = cfg.get_deployment_plan()
+    plan = plan if plan is not None else fake_plan()
     swarm._plan_cache = plan  # type: ignore[assignment]
     swarm._deployment_cache = FakeDeployment(
         serving=plan.serving, compute=plan.compute, extras=plan.extras
     )  # type: ignore[assignment]
-    swarm._state_mgr = FakeStateMgr(swarm)  # type: ignore[attr-defined]
     return swarm
 
 
@@ -231,7 +209,7 @@ def test_enter_sets_endpoint_persists_and_sets_compute(cfg_stub):
     swarm = make_swarm(cfg_stub)
     with swarm as s:
         assert s.endpoint == "http://ready:9000"
-        assert isinstance(s.serving_handle, SimpleNamespace)
+        assert isinstance(s.serving_handle, ServingHandle)
         # Deployment was called with a sanitized name
         _, spec, ctx = swarm._deployment.up_calls[-1]  # type: ignore[attr-defined]
         assert ctx.timeout_s == cfg_stub.wait_endpoint_s
@@ -241,7 +219,7 @@ def test_enter_sets_endpoint_persists_and_sets_compute(cfg_stub):
         # Compute backend set from plan for lepton
         assert s._deployment.compute is s._plan.compute  # type: ignore[attr-defined]
         # State persisted at least once
-        assert s._state_mgr.saved >= 1  # type: ignore[attr-defined]
+        assert FakeStateMgr.saved >= 1
 
 
 def test_exit_with_delete_on_exit_calls_cleanup(cfg_stub):
@@ -329,7 +307,7 @@ def test_submit_job_builds_command_env_and_calls_run(cfg_stub, monkeypatch):
     assert env["ENDPOINT"] == swarm.endpoint
     assert env["MODEL"] == cfg_stub.model
     assert env["X"] == "Y"  # from cfg.backend.env
-    assert env["A"] == "B"  # from compute.default_env
+    assert env["A"] == "B"  # from compute.job_defaults
 
 
 def test_submit_job_merges_resources_from_defaults_plan_and_overrides(cfg_stub):
@@ -345,9 +323,7 @@ def test_submit_job_merges_resources_from_defaults_plan_and_overrides(cfg_stub):
             return {}
 
     dep = swarm._deployment  # type: ignore[attr-defined]
-    compute = FakeComputeBackend()
-    compute.default_resources = lambda cfg: {"shape": "gpu.1x", "cpu": 2}
-    dep.compute = compute
+    dep.compute = FakeComputeBackend(resources={"shape": "gpu.1x", "cpu": 2})
 
     swarm._plan.job_resources = {"shape": "gpu.2x", "mem": "10G"}  # type: ignore[attr-defined]
 
@@ -572,9 +548,7 @@ def test_submit_script_job_resources_override_defaults(cfg_stub, tmp_path):
     script.write_text("print('ok')\n")
 
     dep = swarm._deployment  # type: ignore[attr-defined]
-    compute = FakeComputeBackend()
-    compute.default_resources = lambda cfg: {"mem": "0", "cpus_per_task": 4}
-    dep.compute = compute
+    dep.compute = FakeComputeBackend(resources={"mem": "0", "cpus_per_task": 4})
 
     swarm.submit_script(script_path=script, detach=False, job_resources={"mem": "64G"})
 
@@ -593,17 +567,20 @@ def test_cleanup_calls_deployment_down_when_handle_present(cfg_stub):
 def test_delete_record_calls_state_mgr_delete(cfg_stub):
     swarm = make_swarm(cfg_stub)
     swarm._delete_record()
-    assert swarm._state_mgr.deleted == 1  # type: ignore[attr-defined]
+    assert FakeStateMgr.deleted == 1
 
 
-def test_from_state_forwards_to_state_manager(monkeypatch, patch_state_mgr):
-    monkeypatch.setattr(
-        mod.SwarmStateManager,
-        "load",
-        classmethod(lambda cls, deployment_name: SimpleNamespace(deployment_name=deployment_name)),
-    )
-    out = DomynLLMSwarm.from_state(deployment_name="name")
-    assert out.deployment_name == "name"
+def test_from_state_builds_the_swarm_from_the_stored_record(monkeypatch):
+    seen = {}
+
+    def _from_record(cls, swarm_payload, cfg_payload, handle_payload):
+        seen["payloads"] = (swarm_payload, cfg_payload, handle_payload)
+        return "swarm"
+
+    monkeypatch.setattr(DomynLLMSwarm, "from_record", classmethod(_from_record))
+    assert DomynLLMSwarm.from_state(deployment_name="name") == "swarm"
+    assert FakeStateMgr.record == "name"
+    assert seen["payloads"] == ({"name": "name"}, {"cfg": 1}, {"handle": 1})
 
 
 def test_make_compute_backend_slurm_happy_path(tmp_path):
@@ -623,10 +600,7 @@ def test_make_compute_backend_slurm_happy_path(tmp_path):
         backend=SimpleNamespace(),
         home_directory=tmp_path,
     )
-    cfg.get_deployment_plan = lambda: FakePlan(
-        platform="slurm", compute=None, compute_factory=_compute_factory
-    )
-    swarm = make_swarm(cfg)
+    swarm = make_swarm(cfg, fake_plan(platform="slurm", compute_factory=_compute_factory))
 
     # Fake handle with required metadata:
     handle = SimpleNamespace(
@@ -656,10 +630,7 @@ def test_make_compute_backend_slurm_missing_meta_raises(tmp_path):
         backend=SimpleNamespace(),
         home_directory=tmp_path,
     )
-    cfg.get_deployment_plan = lambda: FakePlan(
-        platform="slurm", compute=None, compute_factory=_compute_factory
-    )
-    swarm = make_swarm(cfg)
+    swarm = make_swarm(cfg, fake_plan(platform="slurm", compute_factory=_compute_factory))
 
     handle = SimpleNamespace(id="dep", url="", meta={})  # missing lb_* keys
     with pytest.raises(RuntimeError, match="lb_jobid"):
@@ -846,7 +817,7 @@ def test_failed_readiness_persists_state_before_failing(cfg_stub):
     with pytest.raises(TimeoutError), swarm:
         pass
 
-    assert swarm._state_mgr.saved >= 1, "no state record existed while resources were allocated"
+    assert FakeStateMgr.saved >= 1, "no state record existed while resources were allocated"
 
 
 def test_state_record_survives_a_failed_teardown(cfg_stub):
@@ -859,7 +830,7 @@ def test_state_record_survives_a_failed_teardown(cfg_stub):
     with pytest.raises(TimeoutError, match="boom"), swarm:
         pass
 
-    assert swarm._state_mgr.deleted == 0, "record was dropped while resources may still exist"
+    assert FakeStateMgr.deleted == 0, "record was dropped while resources may still exist"
 
 
 def test_failed_creation_propagates_without_teardown(cfg_stub):
