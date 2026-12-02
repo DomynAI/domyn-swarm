@@ -263,6 +263,7 @@ venv = ".venv"
 
 [tool.pytest.ini_options]
 addopts = "--cov-config=.coveragerc --cov=src/ --cov-report html"
+testpaths = ["tests"]
 markers = [
     "integration: marks tests as integration tests (deselect with '-m \"not integration\"')",
     "timeout: per-test timeout marker (requires pytest-timeout to enforce)",
