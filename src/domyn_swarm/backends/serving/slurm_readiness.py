@@ -10,12 +10,15 @@ from rich.status import Status
 
 from domyn_swarm.backends.serving.slurm_driver import SlurmDriver
 from domyn_swarm.config.settings import get_settings
-from domyn_swarm.core.state.watchdog import SwarmReplicaSummary, read_swarm_summary
 from domyn_swarm.helpers.logger import setup_logger
 from domyn_swarm.platform.http_probe import wait_http_200
 from domyn_swarm.platform.protocols import ServingHandle
 from domyn_swarm.platform.readiness import ServingReadiness
-from domyn_swarm.runtime.status import read_replica_statuses
+from domyn_swarm.runtime.status import (
+    SwarmReplicaSummary,
+    read_replica_statuses,
+    read_swarm_summary,
+)
 
 SLURM_BAD_STATES = {
     "FAILED",

@@ -6,7 +6,7 @@ from typing import cast
 
 from rich.console import Console
 
-from domyn_swarm.core.state.watchdog import SwarmReplicaSummary
+from domyn_swarm.runtime.status import SwarmReplicaSummary
 
 from ...platform.protocols import ServingStatus
 from ..tui.status import render_swarm_status

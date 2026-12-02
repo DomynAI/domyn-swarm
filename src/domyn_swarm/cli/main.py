@@ -294,8 +294,7 @@ def check_status(
     This command will read the DB and print the status of the swarm allocation.
     If a name is provided, it will check the status of that specific allocation.
     """
-    from domyn_swarm.core.state.watchdog import read_swarm_summary
-    from domyn_swarm.runtime.status import read_replica_statuses
+    from domyn_swarm.runtime.status import read_replica_statuses, read_swarm_summary
 
     fmt = output.lower()
     if fmt not in {"table", "json"}:

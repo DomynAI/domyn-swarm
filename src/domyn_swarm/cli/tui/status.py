@@ -17,8 +17,8 @@ from domyn_swarm.cli.tui.components import (
     _phase_badge,
 )
 from domyn_swarm.cli.tui.tables import _kv_table
-from domyn_swarm.core.state.watchdog import SwarmReplicaSummary
 from domyn_swarm.platform.protocols import ServingStatus
+from domyn_swarm.runtime.status import SwarmReplicaSummary
 
 
 # ---- Styling helpers --------------------------------------------------------

@@ -3,9 +3,12 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 import sqlite3
+
+from domyn_swarm.runtime.watchdog import ReplicaState
 
 
 @dataclass
@@ -59,3 +62,37 @@ def read_replica_statuses(db_path: Path, swarm_id: str) -> list[ReplicaStatusRow
         )
         for row in rows
     ]
+
+
+@dataclass
+class SwarmReplicaSummary:
+    total: int
+    running: int
+    http_ready: int
+    failed: int
+
+    fail_reasons: dict[str, int]
+    example_fail_reason: str | None = None
+
+
+def read_swarm_summary(db_path: Path, swarm_id: str) -> SwarmReplicaSummary | None:
+    """Summarize the replica rows of a swarm in the watchdog database.
+
+    Returns:
+        The counts, or ``None`` when the database, its table, or the rows for
+        ``swarm_id`` do not exist yet.
+    """
+    rows = read_replica_statuses(db_path, swarm_id)
+    if not rows:
+        return None
+
+    failed_rows = [r for r in rows if r.state in (ReplicaState.FAILED, ReplicaState.EXITED)]
+    reasons = Counter(r.fail_reason for r in failed_rows if r.fail_reason)
+    return SwarmReplicaSummary(
+        total=len(rows),
+        running=sum(r.state == ReplicaState.RUNNING for r in rows),
+        http_ready=sum(bool(r.http_ready) for r in rows),
+        failed=len(failed_rows),
+        fail_reasons=dict(reasons),
+        example_fail_reason=reasons.most_common(1)[0][0] if reasons else None,
+    )
