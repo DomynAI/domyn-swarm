@@ -216,16 +216,13 @@ class SwarmJob(abc.ABC):
                 "request parameters as request_params={...}."
             )
 
-        # Always a fresh config: the resolution above writes to it, and neither
-        # a caller's config nor a class-level declaration may be mutated -- deep,
-        # because a job that adds a provider parameter does it by mutating
-        # `request_params` in place.
-        self.config = base.merged_with(**overrides) if overrides else base.model_copy(deep=True)
-
-        if not self.config.name:
-            self.config.name = self.__class__.__name__
-        if not self.config.endpoint:
-            self.config.endpoint = os.getenv("ENDPOINT")
+        # Always a fresh deep copy: neither a caller's config nor a class-level
+        # declaration may be mutated, and a job that adds a provider parameter
+        # does it by mutating `request_params` in place.
+        resolved = base.merged_with(**overrides) if overrides else base
+        self.config = resolved.with_runtime_defaults(
+            name=type(self).__name__, endpoint=os.getenv("ENDPOINT")
+        )
         if not self.config.endpoint:
             raise RuntimeError("ENDPOINT environment variable is not set")
         if not self.config.model:

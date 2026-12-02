@@ -138,3 +138,23 @@ class JobConfig(BaseModel):
         data = self.model_dump(exclude_unset=True)
         data.update(overrides)
         return type(self)(**data)
+
+    def with_runtime_defaults(self, *, name: str, endpoint: str | None) -> JobConfig:
+        """Return a deep copy with empty `name` and `endpoint` filled in.
+
+        A field that already has a value is kept as is. A field that is filled
+        in counts as explicitly set, so `merged_with` carries it over.
+
+        Args:
+            name: Value for `name` when this config has none.
+            endpoint: Value for `endpoint` when this config has none.
+
+        Returns:
+            A new config that shares no mutable state with this one.
+        """
+        update: dict[str, Any] = {}
+        if not self.name:
+            update["name"] = name
+        if not self.endpoint:
+            update["endpoint"] = endpoint
+        return self.model_copy(update=update, deep=True)
