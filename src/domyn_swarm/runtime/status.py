@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 import sqlite3
@@ -29,23 +30,21 @@ def read_replica_statuses(db_path: Path, swarm_id: str) -> list[ReplicaStatusRow
     if not db_path.exists():
         return []
 
-    conn = sqlite3.connect(db_path.as_posix())
     try:
-        cur = conn.execute(
-            """
-            SELECT swarm_id, replica_id, node, port, state, http_ready,
-                   exit_code, exit_signal, fail_reason, last_seen
-            FROM replica_status
-            WHERE swarm_id = ?
-            ORDER BY replica_id
-            """,
-            (swarm_id,),
-        )
-        rows = cur.fetchall()
+        with closing(sqlite3.connect(db_path.as_posix())) as conn:
+            cur = conn.execute(
+                """
+                SELECT swarm_id, replica_id, node, port, state, http_ready,
+                       exit_code, exit_signal, fail_reason, last_seen
+                FROM replica_status
+                WHERE swarm_id = ?
+                ORDER BY replica_id
+                """,
+                (swarm_id,),
+            )
+            rows = cur.fetchall()
     except sqlite3.Error:
         return []
-    finally:
-        conn.close()
 
     return [
         ReplicaStatusRow(

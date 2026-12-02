@@ -58,3 +58,10 @@ def test_summary_is_none_without_database_or_table(tmp_path):
     empty = tmp_path / "empty.db"
     empty.touch()
     assert read_swarm_summary(empty, "s1") is None
+
+
+def test_summary_is_none_when_database_cannot_be_opened(tmp_path):
+    db_path = tmp_path / "watchdog.db"
+    db_path.mkdir()
+
+    assert read_swarm_summary(db_path, "s1") is None
