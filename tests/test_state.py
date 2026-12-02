@@ -57,12 +57,14 @@ class TestSwarmStateManager:
     def swarm(
         self,
         db_path: Path,
+        tmp_path: Path,
     ) -> DomynLLMSwarm:
         """Construct a DomynLLMSwarm wired to the temporary DB via SwarmStateManager."""
-        return DomynLLMSwarm(
+        swarm = DomynLLMSwarm(
             name="swarm",
             cfg=DomynLLMSwarmConfig(
                 name="fake",
+                home_directory=tmp_path,
                 hf_home=".",
                 image="image",
                 model="Qwen/Qwen3-32B",
@@ -107,25 +109,22 @@ class TestSwarmStateManager:
             endpoint="http://lb:9003",
             delete_on_exit=True,
         )
+        swarm.ensure_directories()
+        return swarm
 
     @pytest.fixture
-    def state_manager(self, swarm: DomynLLMSwarm) -> SwarmStateManager:
-        """Return the SwarmStateManager attached to the swarm."""
-        # DomynLLMSwarm should attach its own SwarmStateManager as _state_mgr
-        return swarm._state_mgr  # type: ignore[attr-defined]
-
-    @pytest.fixture
-    def lepton_swarm(self, db_path: Path) -> DomynLLMSwarm:
+    def lepton_swarm(self, db_path: Path, tmp_path: Path) -> DomynLLMSwarm:
         """Construct a Lepton-backed DomynLLMSwarm wired to the temporary DB.
 
         Lepton serving handles carry no ``jobid``/``lb_jobid``/``lb_node`` keys
         (those are Slurm-only concepts), so this fixture's ``serving_handle.meta``
         deliberately omits them.
         """
-        return DomynLLMSwarm(
+        swarm = DomynLLMSwarm(
             name="lepton-swarm",
             cfg=DomynLLMSwarmConfig(
                 name="fake-lepton",
+                home_directory=tmp_path,
                 image="image",
                 model="Qwen/Qwen3-32B",
                 revision=None,
@@ -147,6 +146,8 @@ class TestSwarmStateManager:
             endpoint="https://lepton.example/v1",
             delete_on_exit=True,
         )
+        swarm.ensure_directories()
+        return swarm
 
     # --------------------------------------------------------------------- #
     # Basic path / save / load behaviour
@@ -157,18 +158,79 @@ class TestSwarmStateManager:
         db_path = SwarmStateManager._get_db_path()
         assert db_path.name == DB_NAME
 
-    def test_save_persists_record(self, state_manager: SwarmStateManager) -> None:
+    def test_save_persists_record(self, swarm: DomynLLMSwarm) -> None:
         """Saving a swarm creates/updates a SwarmRecord row."""
-        state_manager.save(deployment_name="name")
+        swarm._persist("name")
 
         rows = SwarmStateManager.list_all()
         assert any(r["deployment_name"] == "name" for r in rows)
 
-    def test_load_slurm(self, state_manager: SwarmStateManager) -> None:
-        """Loading a previously saved swarm reconstructs DomynLLMSwarm."""
-        state_manager.save(deployment_name="fake")
+    def test_persisted_columns_have_a_stable_shape(
+        self, swarm: DomynLLMSwarm, db_path: Path
+    ) -> None:
+        """The stored columns are the JSON dumps the schema has always held."""
+        swarm._persist("fake")
 
-        swarm = SwarmStateManager.load(deployment_name="fake")
+        with make_session_factory(db_path)() as s:
+            rec = s.get(SwarmRecord, "fake")
+
+        assert rec.swarm == swarm.model_dump(
+            mode="json", exclude={"cfg": True}, by_alias=True, exclude_none=True
+        )
+        assert "cfg" not in rec.swarm
+        assert rec.swarm["model"] == "Qwen/Qwen3-32B"
+        assert rec.cfg == swarm.cfg.model_dump(mode="json", by_alias=True, exclude_none=True)
+        assert rec.serving_handle == {
+            "id": "1234",
+            "url": "http://lb:9003",
+            "meta": {
+                "lb_jobid": 1234,
+                "jobid": 5678,
+                "lb_node": "lrdn4759",
+                "port": 9003,
+                "name": "swarm",
+            },
+        }
+
+    def test_round_trip_restores_the_saved_swarm(self, swarm: DomynLLMSwarm) -> None:
+        swarm._persist("fake")
+
+        loaded = DomynLLMSwarm.from_state("fake")
+
+        assert loaded.model == swarm.model
+        assert loaded.name == swarm.name
+        assert loaded.endpoint == swarm.endpoint
+        assert loaded.serving_handle == swarm.serving_handle
+        assert loaded.cfg.model_dump(mode="json") == swarm.cfg.model_dump(mode="json")
+
+    def test_load_accepts_a_record_whose_swarm_column_holds_model(
+        self, swarm: DomynLLMSwarm, db_path: Path
+    ) -> None:
+        """Records written by earlier versions carry the computed ``model`` key."""
+        swarm._persist("fake")
+        with make_session_factory(db_path)() as s:
+            rec = s.get(SwarmRecord, "fake")
+            stored = dict(rec.swarm)
+            stored["model"] = "Qwen/Qwen3-32B"
+            rec.swarm = stored
+            s.commit()
+
+        loaded = DomynLLMSwarm.from_state("fake")
+
+        assert loaded.model == "Qwen/Qwen3-32B"
+        assert loaded.cfg.model == "Qwen/Qwen3-32B"
+
+    def test_persist_without_a_serving_handle_raises(self, swarm: DomynLLMSwarm) -> None:
+        swarm.serving_handle = None
+
+        with pytest.raises(ValueError, match="Null Serving handle"):
+            swarm._persist("fake")
+
+    def test_load_slurm(self, swarm: DomynLLMSwarm) -> None:
+        """Loading a previously saved swarm reconstructs DomynLLMSwarm."""
+        swarm._persist("fake")
+
+        swarm = DomynLLMSwarm.from_state("fake")
         assert isinstance(swarm, DomynLLMSwarm)
         # Serving handle should be wired back
         assert swarm.serving_handle is not None
@@ -178,18 +240,17 @@ class TestSwarmStateManager:
         importlib.util.find_spec("leptonai") is None, reason="leptonai does not support Python 3.14"
     )
     def test_load_lepton_without_jobid_does_not_raise(self, lepton_swarm: DomynLLMSwarm) -> None:
-        """Lepton handles have no jobid; load() must not apply the Slurm-only guard.
+        """Lepton handles have no jobid; from_state() must not apply the Slurm-only guard.
 
         Regression test for the platform-specific guard in
-        ``SwarmStateManager.load()``: it must only reject missing job IDs for
+        ``DomynLLMSwarm.from_state()``: it must only reject missing job IDs for
         Slurm swarms, and must pass Lepton swarms through unchanged even though
         their serving handle has no ``jobid`` key at all.
         """
-        state_mgr = lepton_swarm._state_mgr  # type: ignore[attr-defined]
         assert "jobid" not in lepton_swarm.serving_handle.meta  # type: ignore[union-attr]
-        state_mgr.save(deployment_name="fake-lepton")
+        lepton_swarm._persist("fake-lepton")
 
-        swarm = SwarmStateManager.load(deployment_name="fake-lepton")
+        swarm = DomynLLMSwarm.from_state("fake-lepton")
 
         assert isinstance(swarm, DomynLLMSwarm)
         assert swarm._plan is not None  # type: ignore[attr-defined]
@@ -203,50 +264,50 @@ class TestSwarmStateManager:
     # Error cases around missing job metadata
     # --------------------------------------------------------------------- #
 
-    def test_load_null_jobid(self, state_manager: SwarmStateManager) -> None:
+    def test_load_null_jobid(self, swarm: DomynLLMSwarm) -> None:
         """Null Job ID in serving_handle.meta should raise."""
-        state_manager.swarm.serving_handle.meta["jobid"] = None  # type: ignore[union-attr]
-        state_manager.save(deployment_name="fake")
+        swarm.serving_handle.meta["jobid"] = None  # type: ignore[union-attr]
+        swarm._persist("fake")
 
         with pytest.raises(ValueError, match="job IDs"):
-            SwarmStateManager.load(deployment_name="fake")
+            DomynLLMSwarm.from_state("fake")
 
-    def test_load_null_lb_jobid(self, state_manager: SwarmStateManager) -> None:
+    def test_load_null_lb_jobid(self, swarm: DomynLLMSwarm) -> None:
         """Null LB Job ID in serving_handle.meta should raise."""
-        state_manager.swarm.serving_handle.meta["lb_jobid"] = None  # type: ignore[union-attr]
-        state_manager.save(deployment_name="fake")
+        swarm.serving_handle.meta["lb_jobid"] = None  # type: ignore[union-attr]
+        swarm._persist("fake")
 
         with pytest.raises(ValueError, match="job IDs"):
-            SwarmStateManager.load(deployment_name="fake")
+            DomynLLMSwarm.from_state("fake")
 
-    def test_load_null_lb_node(self, state_manager: SwarmStateManager) -> None:
+    def test_load_null_lb_node(self, swarm: DomynLLMSwarm) -> None:
         """A swarm whose endpoint never became ready loads, but cannot run jobs."""
-        state_manager.swarm.serving_handle.meta["lb_node"] = None  # type: ignore[union-attr]
-        state_manager.save(deployment_name="fake")
+        swarm.serving_handle.meta["lb_node"] = None  # type: ignore[union-attr]
+        swarm._persist("fake")
 
-        swarm = SwarmStateManager.load(deployment_name="fake")
+        swarm = DomynLLMSwarm.from_state("fake")
 
         with pytest.raises(RuntimeError, match="lb_node"):
             swarm._require_compute_backend()  # type: ignore[attr-defined]
 
-    def test_load_unknown_job_raises(self, state_manager: SwarmStateManager) -> None:
+    def test_load_unknown_job_raises(self, swarm: DomynLLMSwarm) -> None:
         """Loading a non-existing deployment_name raises JobNotFoundError."""
         with pytest.raises(JobNotFoundError, match="fake"):
-            SwarmStateManager.load(deployment_name="fake")
+            DomynLLMSwarm.from_state("fake")
 
     # --------------------------------------------------------------------- #
     # Delete behaviour
     # --------------------------------------------------------------------- #
 
-    def test_delete_record_removes_row(self, state_manager: SwarmStateManager) -> None:
+    def test_delete_record_removes_row(self, swarm: DomynLLMSwarm) -> None:
         """delete_record should remove the row for the given deployment."""
-        state_manager.save(deployment_name="swarm")
+        swarm._persist("swarm")
 
         # sanity check: it exists
         rows = SwarmStateManager.list_all()
         assert any(r["deployment_name"] == "swarm" for r in rows)
 
-        state_manager.delete_record("swarm")
+        SwarmStateManager.delete_record("swarm")
 
         rows_after = SwarmStateManager.list_all()
         assert all(r["deployment_name"] != "swarm" for r in rows_after)
@@ -255,21 +316,21 @@ class TestSwarmStateManager:
     # Convenience helpers: get_last_swarm_name / list_by_base_name
     # --------------------------------------------------------------------- #
 
-    def test_get_last_swarm_name_none_when_empty(self, state_manager: SwarmStateManager) -> None:
+    def test_get_last_swarm_name_none_when_empty(self, swarm: DomynLLMSwarm) -> None:
         """get_last_swarm_name returns None when there are no rows."""
         assert SwarmStateManager.get_last_swarm_name() is None
 
-    def test_get_last_swarm_name_after_save(self, state_manager: SwarmStateManager) -> None:
+    def test_get_last_swarm_name_after_save(self, swarm: DomynLLMSwarm) -> None:
         """get_last_swarm_name returns the last saved deployment_name."""
-        state_manager.save(deployment_name="only-swarm")
+        swarm._persist("only-swarm")
         assert SwarmStateManager.get_last_swarm_name() == "only-swarm"
 
-    def test_list_by_base_name_filters_by_prefix(self, state_manager: SwarmStateManager) -> None:
+    def test_list_by_base_name_filters_by_prefix(self, swarm: DomynLLMSwarm) -> None:
         """list_by_base_name returns deployment_names matching '<base>-*'."""
         # Use the same swarm instance but save under different deployment names
-        state_manager.save(deployment_name="foo-abc")
-        state_manager.save(deployment_name="foo-def")
-        state_manager.save(deployment_name="bar-123")
+        swarm._persist("foo-abc")
+        swarm._persist("foo-def")
+        swarm._persist("bar-123")
 
         matches = SwarmStateManager.list_by_base_name("foo")
         assert set(matches) == {"foo-abc", "foo-def"}
@@ -277,8 +338,8 @@ class TestSwarmStateManager:
         matches_bar = SwarmStateManager.list_by_base_name("bar")
         assert matches_bar == ["bar-123"]
 
-    def test_jobs_crud(self, state_manager: SwarmStateManager) -> None:
-        state_manager.save(deployment_name="swarm-1")
+    def test_jobs_crud(self, swarm: DomynLLMSwarm) -> None:
+        swarm._persist("swarm-1")
 
         job_id = SwarmStateManager.create_job(
             deployment_name="swarm-1",
@@ -304,8 +365,8 @@ class TestSwarmStateManager:
         assert job2["status"] == "SUCCEEDED"
         assert job2["raw_status"] == "COMPLETED"
 
-    def test_get_job_by_external_id(self, state_manager: SwarmStateManager) -> None:
-        state_manager.save(deployment_name="swarm-1")
+    def test_get_job_by_external_id(self, swarm: DomynLLMSwarm) -> None:
+        swarm._persist("swarm-1")
 
         job_id = SwarmStateManager.create_job(
             deployment_name="swarm-1",

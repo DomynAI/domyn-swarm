@@ -26,7 +26,7 @@ class DummySwarm:
 def test_down_by_name_confirms(monkeypatch):
     """Prompts and shuts down a running swarm when confirmed."""
     swarm = DummySwarm()
-    monkeypatch.setattr(main_mod.SwarmStateManager, "load", lambda deployment_name: swarm)
+    monkeypatch.setattr(main_mod.DomynLLMSwarm, "from_state", lambda deployment_name: swarm)
     monkeypatch.setattr(typer, "confirm", lambda *_args, **_kwargs: True)
     main_mod.down_by_name("swarm-1", yes=False)
     assert swarm.down_called is True
@@ -35,7 +35,7 @@ def test_down_by_name_confirms(monkeypatch):
 def test_down_by_name_aborts(monkeypatch):
     """Aborts when the user declines shutdown."""
     swarm = DummySwarm()
-    monkeypatch.setattr(main_mod.SwarmStateManager, "load", lambda deployment_name: swarm)
+    monkeypatch.setattr(main_mod.DomynLLMSwarm, "from_state", lambda deployment_name: swarm)
     monkeypatch.setattr(typer, "confirm", lambda *_args, **_kwargs: False)
     with pytest.raises(typer.Exit):
         main_mod.down_by_name("swarm-1", yes=False)
@@ -54,7 +54,7 @@ def test_down_by_config_select(monkeypatch, tmp_path):
     monkeypatch.setattr(
         main_mod.SwarmStateManager, "list_by_base_name", lambda base: ["swarm-a", "swarm-b"]
     )
-    monkeypatch.setattr(main_mod.SwarmStateManager, "load", lambda deployment_name: swarm)
+    monkeypatch.setattr(main_mod.DomynLLMSwarm, "from_state", lambda deployment_name: swarm)
     monkeypatch.setattr(main_mod, "_pick_one", lambda names, console: names[0])
     monkeypatch.setattr(typer, "confirm", lambda *_args, **_kwargs: True)
 

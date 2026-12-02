@@ -44,12 +44,12 @@ class _DummyCfg:
         self.name = name
 
 
-class _FakeStateManager:
+class _FakeSwarmClass:
     # will be set by tests
     _swarm_instance = _DummySwarm()
 
     @classmethod
-    def load(cls, *, deployment_name: str):
+    def from_state(cls, *, deployment_name: str):
         cls._swarm_instance.calls.append(("load", deployment_name))
         return cls._swarm_instance
 
@@ -201,22 +201,22 @@ def test_up_prints_only_name(monkeypatch, disable_autoupgrade):
     assert result.output.strip() == "swarm-abc123"
 
 
-def _reload_cli_with_fake_state_manager(mocker):
+def _reload_cli_with_fake_swarm_class(mocker):
     # Ensure fresh import each test so our monkeypatch lands cleanly
     sys.modules.pop(CLI_MODPATH, None)
     cli_module = importlib.import_module(CLI_MODPATH)
     # Patch the symbol as referenced by the CLI module
-    mocker.patch.object(cli_module, "SwarmStateManager", _FakeStateManager)
+    mocker.patch.object(cli_module, "DomynLLMSwarm", _FakeSwarmClass)
     return cli_module
 
 
 def test_down_happy_path_invokes_swarm_and_deletes(mocker, disable_autoupgrade):
-    cli_module = _reload_cli_with_fake_state_manager(mocker)
+    cli_module = _reload_cli_with_fake_swarm_class(mocker)
     app = cli_module.app
 
     # fresh dummy swarm per test
     name = "my-swarm"
-    _FakeStateManager._swarm_instance = _DummySwarm(name=name)
+    _FakeSwarmClass._swarm_instance = _DummySwarm(name=name)
 
     result = runner.invoke(app, ["down", name, "--yes"])
 
@@ -224,7 +224,7 @@ def test_down_happy_path_invokes_swarm_and_deletes(mocker, disable_autoupgrade):
     # Success message printed
     assert "✅ Swarm my-swarm shutdown request sent." in result.output
 
-    swarm = _FakeStateManager._swarm_instance
+    swarm = _FakeSwarmClass._swarm_instance
     # Ensure load was called with the right name
     assert ("load", name) in swarm.calls
     # Ensure down and delete_record were called
@@ -235,15 +235,14 @@ def test_down_happy_path_invokes_swarm_and_deletes(mocker, disable_autoupgrade):
 
 
 def test_down_bubbles_up_load_errors(mocker, disable_autoupgrade):
-    cli_module = _reload_cli_with_fake_state_manager(mocker)
+    cli_module = _reload_cli_with_fake_swarm_class(mocker)
     app = cli_module.app
 
     # Make load raise to simulate missing/invalid state
     def boom(**kwargs):
         raise JobNotFoundError("no such swarm")
 
-    mocker.patch.object(cli_module, "SwarmStateManager", autospec=True)
-    cli_module.SwarmStateManager.load.side_effect = boom  # type: ignore[attr-defined]
+    mocker.patch.object(cli_module.DomynLLMSwarm, "from_state", side_effect=boom)
 
     with pytest.raises(JobNotFoundError):
         result = runner.invoke(app, ["down", "missing-swarm"], catch_exceptions=False)
@@ -251,7 +250,7 @@ def test_down_bubbles_up_load_errors(mocker, disable_autoupgrade):
 
 
 def test_down_order_calls_down_before_delete_record(mocker, disable_autoupgrade):
-    cli_module = _reload_cli_with_fake_state_manager(mocker)
+    cli_module = _reload_cli_with_fake_swarm_class(mocker)
     app = cli_module.app
 
     # instrument the dummy to record strict order
@@ -259,12 +258,12 @@ def test_down_order_calls_down_before_delete_record(mocker, disable_autoupgrade)
         def down(self):
             super().down()
 
-    _FakeStateManager._swarm_instance = OrderedSwarm()
+    _FakeSwarmClass._swarm_instance = OrderedSwarm()
 
     result = runner.invoke(app, ["down", "swarm-x", "--yes"])
     assert result.exit_code == 0, result.output
 
-    calls = _FakeStateManager._swarm_instance.calls
+    calls = _FakeSwarmClass._swarm_instance.calls
     # First a load tuple, then 'down', then 'delete_record'
     # We only assert relative order of down vs delete_record
     assert "down" in calls
@@ -276,8 +275,7 @@ def test_down_by_name_running_user_declines_aborts(mocker, disable_autoupgrade):
     """When RUNNING and user declines confirm, we abort and do NOT call down()."""
     # Patch state manager load to return a running stub
     stub = _DummySwarm(status_phase="RUNNING", name="s1")
-    mocker.patch.object(main, "SwarmStateManager", autospec=True)
-    main.SwarmStateManager.load.return_value = stub  # type: ignore[attr-defined]
+    mocker.patch.object(main.DomynLLMSwarm, "from_state", return_value=stub)
 
     runner = CliRunner()
     # Invoke via CLI to go through prompt inside down_by_name
@@ -292,8 +290,7 @@ def test_down_by_name_running_user_declines_aborts(mocker, disable_autoupgrade):
 def test_down_by_name_running_user_confirms_executes(mocker, disable_autoupgrade):
     """When RUNNING and user confirms, down() is called and success message printed."""
     stub = _DummySwarm(status_phase="RUNNING", name="s1")
-    mocker.patch.object(main, "SwarmStateManager", autospec=True)
-    main.SwarmStateManager.load.return_value = stub  # type: ignore[attr-defined]
+    mocker.patch.object(main.DomynLLMSwarm, "from_state", return_value=stub)
 
     runner = CliRunner()
     result = runner.invoke(main.app, ["down", "s1"], input="y\n")

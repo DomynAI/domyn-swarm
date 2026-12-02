@@ -23,16 +23,6 @@ class SwarmSummary:
     extra: dict[str, Any] | None = None
 
 
-class _LazySwarmStateManager:
-    """Proxy for state-manager methods used by swarm CLI commands."""
-
-    def load(self, *args, **kwargs):
-        """Load a saved swarm record."""
-        from domyn_swarm.core.state.state_manager import SwarmStateManager
-
-        return SwarmStateManager.load(*args, **kwargs)
-
-
 class _LazyLogger:
     """Logger proxy that avoids importing Rich logging during CLI discovery."""
 
@@ -50,7 +40,6 @@ class _LazyLogger:
         return getattr(self._get(), name)
 
 
-SwarmStateManager = _LazySwarmStateManager()
 logger = _LazyLogger()
 swarm_app = typer.Typer(help="List existing swarms with a compact status view.")
 
@@ -150,8 +139,9 @@ def describe_swarm(
     """
     import yaml
 
-    # Load a single record from state
-    swarm = SwarmStateManager.load(deployment_name=name)
+    from domyn_swarm.core.swarm import DomynLLMSwarm
+
+    swarm = DomynLLMSwarm.from_state(deployment_name=name)
 
     backend = swarm.platform.lower()
     endpoint = swarm.endpoint or ""

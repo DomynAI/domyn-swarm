@@ -188,9 +188,9 @@ def monitor(
     ] = None,
 ) -> None:
     """Launch grafatui pointed at the swarm's Prometheus endpoint."""
-    from domyn_swarm.core.state.state_manager import SwarmStateManager
+    from domyn_swarm.core.swarm import DomynLLMSwarm
 
-    swarm = SwarmStateManager.load(deployment_name=name)
+    swarm = DomynLLMSwarm.from_state(deployment_name=name)
     backend = swarm.cfg.backend
     assert backend is not None, "Loaded swarm has no backend configuration"
     mon = getattr(backend.endpoint, "monitoring", None)

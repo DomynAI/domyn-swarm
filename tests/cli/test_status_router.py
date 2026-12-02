@@ -112,7 +112,9 @@ def test_status_json_reports_the_configured_router(db_path: Path, tmp_path: Path
 def test_status_json_reports_nginx_for_a_stored_swarm_without_router(
     db_path: Path, tmp_path: Path
 ) -> None:
-    _swarm(tmp_path)._state_mgr.save(deployment_name="swarm")
+    stored = _swarm(tmp_path)
+    stored.ensure_directories()
+    stored._persist("swarm")
     session_factory = make_session_factory(db_path)
     with session_factory() as s:
         rec = s.get(SwarmRecord, "swarm")
@@ -124,7 +126,7 @@ def test_status_json_reports_nginx_for_a_stored_swarm_without_router(
         rec.cfg = cfg
         s.commit()
 
-    loaded = SwarmStateManager.load(deployment_name="swarm")
+    loaded = DomynLLMSwarm.from_state("swarm")
 
     assert _load_balancer(_status_json(loaded))["router"] == "nginx"
 

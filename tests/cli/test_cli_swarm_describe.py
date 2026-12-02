@@ -19,18 +19,11 @@ class FakeSwarm:
         self.cfg = cfg or DummyCfg()
 
 
-def _patch_state_load(mocker, swarm: FakeSwarm):
-    return mocker.patch.object(
-        SW, "SwarmStateManager", autospec=True
-    ).load.return_value.__setattr__("__wrapped__", swarm)  # just to keep type linters calm
-
-
 def test_describe_table_calls_renderer_with_expected_payload(mocker):
     # Arrange: fake state + renderer spy
     swarm = FakeSwarm(platform="slurm", endpoint="http://ep", cfg=DummyCfg(foo=7, bar="x"))
     # Patch the state loader to return our fake swarm
-    mock_sm = mocker.patch.object(SW, "SwarmStateManager", autospec=True)
-    mock_sm.load.return_value = swarm
+    mocker.patch("domyn_swarm.core.swarm.DomynLLMSwarm.from_state", return_value=swarm)
     # Patch the renderer
     render = mocker.patch("domyn_swarm.cli.tui.describe_view.render_swarm_description")
 
@@ -53,8 +46,7 @@ def test_describe_yaml_outputs_valid_yaml(mocker):
     import yaml
 
     swarm = FakeSwarm(platform="lepton", endpoint="", cfg=DummyCfg(foo=1, bar="b"))
-    mock_sm = mocker.patch.object(SW, "SwarmStateManager", autospec=True)
-    mock_sm.load.return_value = swarm
+    mocker.patch("domyn_swarm.core.swarm.DomynLLMSwarm.from_state", return_value=swarm)
 
     echo = mocker.patch.object(SW.typer, "echo")
 
@@ -72,8 +64,7 @@ def test_describe_yaml_outputs_valid_yaml(mocker):
 
 def test_describe_json_outputs_valid_json(mocker):
     swarm = FakeSwarm(platform="slurm", endpoint="http://ep", cfg=DummyCfg(foo=99))
-    mock_sm = mocker.patch.object(SW, "SwarmStateManager", autospec=True)
-    mock_sm.load.return_value = swarm
+    mocker.patch("domyn_swarm.core.swarm.DomynLLMSwarm.from_state", return_value=swarm)
 
     echo = mocker.patch.object(SW.typer, "echo")
 
@@ -91,8 +82,7 @@ def test_describe_json_outputs_valid_json(mocker):
 
 def test_describe_output_is_case_insensitive(mocker):
     swarm = FakeSwarm(platform="slurm", endpoint=None, cfg=DummyCfg())
-    mock_sm = mocker.patch.object(SW, "SwarmStateManager", autospec=True)
-    mock_sm.load.return_value = swarm
+    mocker.patch("domyn_swarm.core.swarm.DomynLLMSwarm.from_state", return_value=swarm)
 
     echo = mocker.patch.object(SW.typer, "echo")
 
@@ -102,8 +92,7 @@ def test_describe_output_is_case_insensitive(mocker):
 
 def test_describe_invalid_output_falls_back_to_table(mocker):
     swarm = FakeSwarm(platform="slurm", endpoint="http://ep", cfg=DummyCfg())
-    mock_sm = mocker.patch.object(SW, "SwarmStateManager", autospec=True)
-    mock_sm.load.return_value = swarm
+    mocker.patch("domyn_swarm.core.swarm.DomynLLMSwarm.from_state", return_value=swarm)
 
     render = mocker.patch("domyn_swarm.cli.tui.describe_view.render_swarm_description")
 

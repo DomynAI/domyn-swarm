@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import contextlib
+import dataclasses
 import logging
 import os
 from pathlib import Path
@@ -212,7 +213,6 @@ class DomynLLMSwarm(BaseModel):
     def model_post_init(self, __context: Any) -> None:
         """Wire up in-memory collaborators. Performs no I/O."""
         self._cleaned = False
-        self._state_mgr = SwarmStateManager(self)
 
     def ensure_directories(self) -> None:
         """Create this swarm's on-disk layout. Idempotent.
@@ -352,8 +352,17 @@ class DomynLLMSwarm(BaseModel):
         Args:
             deployment_name (str): Deployment name.
         """
+        handle = self.serving_handle
+        if handle is None:
+            raise ValueError("Null Serving handle")
+
         self.cfg.persist(self.swarm_dir / "config.yaml")
-        self._state_mgr.save(deployment_name)
+        SwarmStateManager.save(
+            deployment_name,
+            self.model_dump(mode="json", exclude={"cfg": True}, by_alias=True, exclude_none=True),
+            self.cfg.model_dump(mode="json", by_alias=True, exclude_none=True),
+            dataclasses.asdict(handle),
+        )
 
     @classmethod
     def from_state(cls, deployment_name: str) -> DomynLLMSwarm:
@@ -365,7 +374,7 @@ class DomynLLMSwarm(BaseModel):
         Returns:
             DomynLLMSwarm: Loaded swarm.
         """
-        return SwarmStateManager.load(deployment_name)
+        return cls.from_record(*SwarmStateManager.load_record(deployment_name))
 
     @classmethod
     def from_record(
@@ -410,7 +419,7 @@ class DomynLLMSwarm(BaseModel):
         Args:
             deployment_name (str): Deployment name.
         """
-        self._state_mgr.delete_record(self.name)
+        SwarmStateManager.delete_record(self.name)
 
     def _record_job_submission(
         self,

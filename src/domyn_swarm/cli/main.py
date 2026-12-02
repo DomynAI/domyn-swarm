@@ -93,12 +93,6 @@ class _LazyDomynLLMSwarm:
 class _LazySwarmStateManager:
     """Proxy for state-manager class methods used by the root CLI commands."""
 
-    def load(self, *args, **kwargs):
-        """Load a saved swarm record."""
-        from ..core.state.state_manager import SwarmStateManager
-
-        return SwarmStateManager.load(*args, **kwargs)
-
     def list_by_base_name(self, *args, **kwargs):
         """List swarm names matching a configured base name."""
         from ..core.state.state_manager import SwarmStateManager
@@ -306,7 +300,7 @@ def check_status(
     if fmt not in {"table", "json"}:
         raise typer.BadParameter("--output must be 'table' or 'json'")
 
-    swarm = SwarmStateManager.load(deployment_name=name)
+    swarm = DomynLLMSwarm.from_state(deployment_name=name)
     if swarm.serving_handle is None:
         raise ValueError("Swarm does not have a serving handle.")
 
@@ -509,7 +503,7 @@ def down_by_name(name: str, yes: bool) -> None:
         >>> down_by_name("my-swarm", yes=True)
         # Will shut down without confirmation
     """
-    swarm = SwarmStateManager.load(deployment_name=name)
+    swarm = DomynLLMSwarm.from_state(deployment_name=name)
     serving_status = swarm.status()
     if serving_status.phase == "RUNNING" and not yes:
         confirm = typer.confirm(f"Are you sure you want to shut down the running swarm {name}?")

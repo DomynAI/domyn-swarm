@@ -75,7 +75,7 @@ def slurm_cfg(tmp_path: Path) -> DomynLLMSwarmConfig:
 @pytest.fixture
 def swarm(db_path: Path, slurm_cfg: DomynLLMSwarmConfig) -> DomynLLMSwarm:
     """A deployed-looking swarm wired to the temporary state DB."""
-    return DomynLLMSwarm(
+    swarm = DomynLLMSwarm(
         name="swarm",
         cfg=slurm_cfg,
         serving_handle=ServingHandle(
@@ -92,6 +92,8 @@ def swarm(db_path: Path, slurm_cfg: DomynLLMSwarmConfig) -> DomynLLMSwarm:
         endpoint="http://lb:9003",
         delete_on_exit=True,
     )
+    swarm.ensure_directories()
+    return swarm
 
 
 def test_platform_is_public(swarm: DomynLLMSwarm) -> None:
@@ -106,7 +108,7 @@ def test_saved_swarm_reports_its_platform_in_list_all(swarm: DomynLLMSwarm) -> N
     `_platform` was a PrivateAttr, so it never reached the persisted payload
     that list_all() read it back out of.
     """
-    swarm._state_mgr.save(deployment_name="swarm")
+    swarm._persist("swarm")
 
     rows = SwarmStateManager.list_all()
     row = next(r for r in rows if r["deployment_name"] == "swarm")
@@ -147,9 +149,9 @@ def test_serving_status_on_an_undeployed_swarm_is_unknown(
 
 def test_from_record_builds_a_complete_swarm(swarm: DomynLLMSwarm) -> None:
     """Rehydration produces a finished object, not one to be back-filled."""
-    swarm._state_mgr.save(deployment_name="swarm")
+    swarm._persist("swarm")
 
-    loaded = SwarmStateManager.load(deployment_name="swarm")
+    loaded = DomynLLMSwarm.from_state("swarm")
 
     assert loaded.serving_handle is not None
     assert loaded.serving_handle.id == "1234"
@@ -171,11 +173,11 @@ def test_down_stops_a_swarm_whose_endpoint_never_became_ready(
 
     assert swarm.serving_handle is not None
     del swarm.serving_handle.meta["lb_node"]
-    swarm._state_mgr.save(deployment_name="swarm")
+    swarm._persist("swarm")
     cancelled: list[str] = []
     monkeypatch.setattr(slurm_serving, "_cancel_slurm", cancelled.append)
 
-    SwarmStateManager.load(deployment_name="swarm").down()
+    DomynLLMSwarm.from_state("swarm").down()
 
     assert cancelled == ["5678", "1234"]
     assert all(r["deployment_name"] != "swarm" for r in SwarmStateManager.list_all())
@@ -231,10 +233,10 @@ def test_from_record_rejects_an_incoherent_slurm_record(swarm: DomynLLMSwarm) ->
     """
     assert swarm.serving_handle is not None
     swarm.serving_handle.meta["jobid"] = None
-    swarm._state_mgr.save(deployment_name="swarm")
+    swarm._persist("swarm")
 
     with pytest.raises(ValueError, match="job IDs"):
-        SwarmStateManager.load(deployment_name="swarm")
+        DomynLLMSwarm.from_state("swarm")
 
 
 def test_construction_creates_no_directories(

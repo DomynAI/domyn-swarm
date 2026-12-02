@@ -15,6 +15,7 @@ from domyn_swarm.platform.protocols import (
     JobHandle,
     JobProbe,
     JobStatus,
+    ServingHandle,
     ServingPhase,
 )
 
@@ -26,23 +27,22 @@ from domyn_swarm.platform.protocols import (
 class FakeStateMgr:
     last_created = None
     last_updated = None
-
-    def __init__(self, swarm):
-        self.swarm = swarm
-        self.saved = 0
-        self.deleted = 0
-        self.created_jobs = []
-        self.updated_jobs = []
-
-    def save(self, deployment_name: str):
-        self.saved += 1
+    saved = 0
+    deleted = 0
+    record = None
 
     @classmethod
-    def load(cls, deployment_name: str):
-        return SimpleNamespace(loaded=True, deployment_name=deployment_name)
+    def save(cls, deployment_name, swarm_payload, cfg_payload, handle_payload):
+        cls.saved += 1
 
-    def delete_record(self, name: str):
-        self.deleted += 1
+    @classmethod
+    def load_record(cls, deployment_name: str):
+        cls.record = deployment_name
+        return {"name": deployment_name}, {"cfg": 1}, {"handle": 1}
+
+    @classmethod
+    def delete_record(cls, name: str):
+        cls.deleted += 1
 
     @classmethod
     def create_job(cls, **kwargs):
@@ -67,8 +67,7 @@ class FakeDeployment:
     def up(self, name, ctx):
         spec = {k: str(v) for k, v in ctx.serving_spec.items()}  # make a copy
         self.up_calls.append((name, json.loads(json.dumps(spec)), ctx))
-        # Return a ServingHandle-like object (the code only needs .id, .url, .meta)
-        return SimpleNamespace(id=name, url="http://host:9000", meta={"name": name})
+        return ServingHandle(id=name, url="http://host:9000", meta={"name": name})
 
     def run(
         self,
@@ -104,7 +103,7 @@ class FakeDeployment:
 
     def wait_ready(self, timeout_s, *, extras=None):
         self.ensure_ready_calls += 1
-        return SimpleNamespace(id="ready", url="http://ready:9000", meta={"name": "ready"})
+        return ServingHandle(id="ready", url="http://ready:9000", meta={"name": "ready"})
 
 
 class FakeComputeBackend:
@@ -163,6 +162,10 @@ class FakePlan:
 def patch_state_mgr(monkeypatch):
     # Replace SwarmStateManager in the module with our fake
     monkeypatch.setattr(mod, "SwarmStateManager", FakeStateMgr)
+    FakeStateMgr.saved = 0
+    FakeStateMgr.deleted = 0
+    FakeStateMgr.record = None
+    monkeypatch.setattr(DomynLLMSwarm, "model_dump", lambda self, **kwargs: {})
     yield
 
 
@@ -192,6 +195,7 @@ def cfg_stub(tmp_path):
     )
     stub.get_deployment_plan = lambda: FakePlan(platform="lepton")
     stub.persist = lambda path: None
+    stub.model_dump = lambda **kwargs: {}
     return stub
 
 
@@ -218,7 +222,6 @@ def make_swarm(cfg):
     swarm._deployment_cache = FakeDeployment(
         serving=plan.serving, compute=plan.compute, extras=plan.extras
     )  # type: ignore[assignment]
-    swarm._state_mgr = FakeStateMgr(swarm)  # type: ignore[attr-defined]
     return swarm
 
 
@@ -231,7 +234,7 @@ def test_enter_sets_endpoint_persists_and_sets_compute(cfg_stub):
     swarm = make_swarm(cfg_stub)
     with swarm as s:
         assert s.endpoint == "http://ready:9000"
-        assert isinstance(s.serving_handle, SimpleNamespace)
+        assert isinstance(s.serving_handle, ServingHandle)
         # Deployment was called with a sanitized name
         _, spec, ctx = swarm._deployment.up_calls[-1]  # type: ignore[attr-defined]
         assert ctx.timeout_s == cfg_stub.wait_endpoint_s
@@ -241,7 +244,7 @@ def test_enter_sets_endpoint_persists_and_sets_compute(cfg_stub):
         # Compute backend set from plan for lepton
         assert s._deployment.compute is s._plan.compute  # type: ignore[attr-defined]
         # State persisted at least once
-        assert s._state_mgr.saved >= 1  # type: ignore[attr-defined]
+        assert FakeStateMgr.saved >= 1
 
 
 def test_exit_with_delete_on_exit_calls_cleanup(cfg_stub):
@@ -593,17 +596,20 @@ def test_cleanup_calls_deployment_down_when_handle_present(cfg_stub):
 def test_delete_record_calls_state_mgr_delete(cfg_stub):
     swarm = make_swarm(cfg_stub)
     swarm._delete_record()
-    assert swarm._state_mgr.deleted == 1  # type: ignore[attr-defined]
+    assert FakeStateMgr.deleted == 1
 
 
-def test_from_state_forwards_to_state_manager(monkeypatch, patch_state_mgr):
-    monkeypatch.setattr(
-        mod.SwarmStateManager,
-        "load",
-        classmethod(lambda cls, deployment_name: SimpleNamespace(deployment_name=deployment_name)),
-    )
-    out = DomynLLMSwarm.from_state(deployment_name="name")
-    assert out.deployment_name == "name"
+def test_from_state_builds_the_swarm_from_the_stored_record(monkeypatch):
+    seen = {}
+
+    def _from_record(cls, swarm_payload, cfg_payload, handle_payload):
+        seen["payloads"] = (swarm_payload, cfg_payload, handle_payload)
+        return "swarm"
+
+    monkeypatch.setattr(DomynLLMSwarm, "from_record", classmethod(_from_record))
+    assert DomynLLMSwarm.from_state(deployment_name="name") == "swarm"
+    assert FakeStateMgr.record == "name"
+    assert seen["payloads"] == ({"name": "name"}, {"cfg": 1}, {"handle": 1})
 
 
 def test_make_compute_backend_slurm_happy_path(tmp_path):
@@ -846,7 +852,7 @@ def test_failed_readiness_persists_state_before_failing(cfg_stub):
     with pytest.raises(TimeoutError), swarm:
         pass
 
-    assert swarm._state_mgr.saved >= 1, "no state record existed while resources were allocated"
+    assert FakeStateMgr.saved >= 1, "no state record existed while resources were allocated"
 
 
 def test_state_record_survives_a_failed_teardown(cfg_stub):
@@ -859,7 +865,7 @@ def test_state_record_survives_a_failed_teardown(cfg_stub):
     with pytest.raises(TimeoutError, match="boom"), swarm:
         pass
 
-    assert swarm._state_mgr.deleted == 0, "record was dropped while resources may still exist"
+    assert FakeStateMgr.deleted == 0, "record was dropped while resources may still exist"
 
 
 def test_failed_creation_propagates_without_teardown(cfg_stub):
