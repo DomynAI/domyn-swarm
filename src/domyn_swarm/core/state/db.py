@@ -6,6 +6,15 @@ from pathlib import Path
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from domyn_swarm.config.settings import get_settings
+
+DB_NAME = "swarm.db"
+
+
+def state_db_path() -> Path:
+    """Return the state database path without triggering a schema upgrade."""
+    return get_settings().home / DB_NAME
+
 
 def make_db_url(db_path: Path) -> str:
     return f"sqlite:///{db_path}"

@@ -14,7 +14,7 @@ from domyn_swarm.cli.tui.status import render_swarm_status
 from domyn_swarm.config.router import VllmRouter
 from domyn_swarm.config.slurm import SlurmConfig, SlurmEndpointConfig
 from domyn_swarm.config.swarm import DomynLLMSwarmConfig
-from domyn_swarm.core.state.db import make_session_factory
+from domyn_swarm.core.state.db import DB_NAME, make_session_factory
 from domyn_swarm.core.state.models import JobRecord, SwarmRecord
 from domyn_swarm.core.state.state_manager import SwarmStateManager
 from domyn_swarm.core.swarm import DomynLLMSwarm
@@ -23,7 +23,7 @@ from domyn_swarm.platform.protocols import ServingHandle, ServingPhase, ServingS
 
 @pytest.fixture
 def db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    path = tmp_path / SwarmStateManager.DB_NAME
+    path = tmp_path / DB_NAME
     monkeypatch.setattr(SwarmStateManager, "_get_db_path", classmethod(lambda cls: path))
     session_factory = make_session_factory(path)
     with session_factory() as s:

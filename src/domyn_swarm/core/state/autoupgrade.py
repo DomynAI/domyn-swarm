@@ -9,9 +9,9 @@ import threading
 from rich.console import Console
 
 from domyn_swarm.config.settings import get_settings
-from domyn_swarm.core.state.state_manager import SwarmStateManager
 from domyn_swarm.helpers.logger import setup_logger
 
+from .db import state_db_path
 from .migrate import current_rev_fast, get_current_rev, get_head_rev, head_rev_fast, upgrade_head
 
 logger = setup_logger(__name__)
@@ -44,7 +44,7 @@ def ensure_db_up_to_date(*, noisy: bool = False) -> None:
             _DB_UPGRADED = True
             return
 
-        db_path: Path = SwarmStateManager._resolve_db_path()
+        db_path: Path = state_db_path()
         db_path.parent.mkdir(parents=True, exist_ok=True)
         db_str = db_path.as_posix()
 

@@ -9,7 +9,7 @@ import pytest
 
 from domyn_swarm.config.slurm import SlurmConfig, SlurmEndpointConfig
 from domyn_swarm.config.swarm import DomynLLMSwarmConfig
-from domyn_swarm.core.state.db import make_session_factory
+from domyn_swarm.core.state.db import DB_NAME, make_session_factory
 from domyn_swarm.core.state.models import JobRecord, SwarmRecord
 from domyn_swarm.core.state.state_manager import SwarmStateManager
 from domyn_swarm.core.swarm import DomynLLMSwarm
@@ -28,7 +28,7 @@ def _init_schema(db_path: Path) -> None:
 @pytest.fixture
 def db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Point SwarmStateManager at a temporary SQLite DB with the schema created."""
-    path = tmp_path / SwarmStateManager.DB_NAME
+    path = tmp_path / DB_NAME
     monkeypatch.setattr(SwarmStateManager, "_get_db_path", classmethod(lambda cls: path))
     _init_schema(path)
     return path

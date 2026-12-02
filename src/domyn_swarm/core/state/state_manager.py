@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Any
 
 from ulid import ULID
 
-from domyn_swarm.config.settings import get_settings
 from domyn_swarm.exceptions import JobNotFoundError
 from domyn_swarm.helpers.logger import setup_logger
 from domyn_swarm.platform.protocols import JobStatus
@@ -17,7 +16,7 @@ from domyn_swarm.platform.protocols import JobStatus
 if TYPE_CHECKING:
     from ..swarm import DomynLLMSwarm
 
-from .db import make_session_factory
+from .db import make_session_factory, state_db_path
 from .models import JobRecord, SwarmRecord
 
 logger = setup_logger(__name__)
@@ -41,23 +40,16 @@ def _job_status_value(status: JobStatus | str) -> str:
 
 
 class SwarmStateManager:
-    DB_NAME = "swarm.db"
-
     def __init__(self, swarm: "DomynLLMSwarm"):
         self.swarm = swarm
 
     # --- path helpers ---
     @classmethod
-    def _resolve_db_path(cls) -> Path:
-        """Compute the DB path without triggering schema upgrade."""
-        return get_settings().home / cls.DB_NAME
-
-    @classmethod
     def _get_db_path(cls) -> Path:
         from .autoupgrade import ensure_db_up_to_date
 
         ensure_db_up_to_date(noisy=False)
-        return cls._resolve_db_path()
+        return state_db_path()
 
     # --- CRUD ---
     def save(self, deployment_name: str) -> None:

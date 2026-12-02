@@ -12,7 +12,7 @@ import pytest
 from domyn_swarm.config.lepton import LeptonConfig
 from domyn_swarm.config.slurm import SlurmConfig, SlurmEndpointConfig
 from domyn_swarm.config.swarm import DomynLLMSwarmConfig
-from domyn_swarm.core.state.db import make_session_factory
+from domyn_swarm.core.state.db import DB_NAME, make_session_factory
 from domyn_swarm.core.state.migrate import upgrade_head
 from domyn_swarm.core.state.models import JobRecord, SwarmRecord
 from domyn_swarm.core.state.state_manager import SwarmStateManager
@@ -39,7 +39,7 @@ class TestSwarmStateManager:
         """
         Point SwarmStateManager at a temporary SQLite DB and create the schema.
         """
-        path = tmp_path / SwarmStateManager.DB_NAME
+        path = tmp_path / DB_NAME
 
         def mock_db_path(cls) -> Path:
             # cls is SwarmStateManager; we ignore it and always return the temp path
@@ -155,7 +155,7 @@ class TestSwarmStateManager:
     def test_get_db_path(self) -> None:
         """The DB name must be correct."""
         db_path = SwarmStateManager._get_db_path()
-        assert db_path.name == SwarmStateManager.DB_NAME
+        assert db_path.name == DB_NAME
 
     def test_save_persists_record(self, state_manager: SwarmStateManager) -> None:
         """Saving a swarm creates/updates a SwarmRecord row."""
