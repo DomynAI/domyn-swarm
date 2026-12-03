@@ -228,6 +228,24 @@ path exists. Otherwise, the job log contains a warning. This behavior permits a
 configuration to move between clusters. `/dev/infiniband` uses the same rule
 without explicit configuration.
 
+## Memory on shared nodes
+
+The replica job requests all of the node's memory (`--mem=0`). On a partition
+that shares nodes and enforces memory per job step, each replica's step then
+takes all of the job's memory, and a second replica in the same job waits for
+it. Set `mem_per_cpu` to request memory per CPU instead:
+
+```yaml
+replicas: 2
+gpus_per_node: 2
+cpus_per_task: 7
+mem_per_cpu: 8G   # the job gets 2 x 7 x 8G; each replica's step 7 x 8G
+```
+
+The job then requests `--mem-per-cpu`, and each replica's step gets its CPUs
+times that amount. It also keeps a small swarm from being billed for a whole
+node's memory where memory counts towards the charge.
+
 ## NUMA memory binding
 
 On Grace Hopper nodes, GPU memory appears as NUMA nodes without CPUs. The
