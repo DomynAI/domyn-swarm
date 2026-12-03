@@ -252,7 +252,9 @@ def build_fail_reason(
 
     if exit_code is not None:
         parts.append(f"exit_code={exit_code}")
-        if exit_code == 137:
+        if exit_code == 0:
+            parts.append("child exited with code 0 without a stop request")
+        elif exit_code == 137:
             parts.append("(likely OOM / SIGKILL)")
     if exit_signal is not None:
         try:
@@ -638,18 +640,18 @@ def _monitor_child_loop(
     restart_count: int,
     log_dir: Path,
 ) -> tuple[int, bool, str | None]:
-    """Monitor a single child process until it exits or we get a stop signal.
+    """Monitor a child until it exits, becomes unhealthy, or receives a stop request.
 
-    Returns (exit_code, should_restart).
+    Returns:
+        The exit code, restart decision, and optional failure reason.
+        An unrequested exit with code 0 returns code 1.
     """
     http_failures = 0
     http_ok_since: float | None = None
     ray_ok_since: float | None = None
     last_ray_probe = 0.0
-    fail_reason: str | None = None
     unhealthy_since: float | None = None
     started_at = time.time()
-    ever_ready = False
 
     while True:
         if stop_flag.get("stop"):
@@ -670,44 +672,30 @@ def _monitor_child_loop(
         ret = child.poll()
         if ret is not None:
             _stop_process_group(child, cfg.kill_grace_seconds)
-            # If it had *ever* been ready, a clean exit is still a failure from
-            # the watchdog's perspective: we want to restart it.
-            if ret == 0 and ever_ready:
-                ret = 1
-                fail_reason = (
-                    "child exited cleanly after being RUNNING; "
-                    "treating as failure to trigger restart"
-                )
-
-            state = ReplicaState.EXITED if ret == 0 else ReplicaState.FAILED
-
-            retryable = True
-
-            if state == ReplicaState.FAILED:
-                log_path = log_dir / "vllm.log"
-                fail_reason, retryable = build_fail_reason(
-                    exit_code=ret,
-                    log_path=log_path.as_posix() if log_path.exists() else None,
-                    exit_signal=None,
-                    restart_attempt=restart_count + 1,
-                    max_restarts=cfg.max_restarts,
-                )
+            log_path = log_dir / "vllm.log"
+            fail_reason, retryable = build_fail_reason(
+                exit_code=ret,
+                log_path=log_path.as_posix() if log_path.exists() else None,
+                exit_signal=None,
+                restart_attempt=restart_count + 1,
+                max_restarts=cfg.max_restarts,
+            )
+            exit_code = ret or 1
 
             _mark_state(
                 collector_address,
                 meta,
                 cfg,
-                state=state,
+                state=ReplicaState.FAILED,
                 http_ready=False,
                 pid=pid,
-                exit_code=ret,
+                exit_code=exit_code,
                 exit_signal=None,
                 fail_reason=fail_reason,
             )
 
-            # Only restart if the failure is considered retryable
-            should_restart = _should_restart(ret, cfg, restart_count) if retryable else False
-            return ret, should_restart, fail_reason
+            should_restart = retryable and _should_restart(exit_code, cfg, restart_count)
+            return exit_code, should_restart, fail_reason
 
         # Still running → probe and update status
         now = time.time()
@@ -740,9 +728,6 @@ def _monitor_child_loop(
             meta.replica_id,
             json.dumps(monitor_status, separators=(",", ":")),
         )
-
-        if state == ReplicaState.RUNNING:
-            ever_ready = True
 
         if state != ReplicaState.UNHEALTHY:
             unhealthy_since = None
@@ -929,7 +914,10 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--restart-policy",
         choices=["always", "on-failure", "never"],
         default="on-failure",
-        help="Restart policy for child process (default: on-failure).",
+        help=(
+            "Restart policy for the child process (default: on-failure). "
+            "An unrequested exit with code 0 counts as a failure."
+        ),
     )
     parser.add_argument(
         "--restart-backoff",

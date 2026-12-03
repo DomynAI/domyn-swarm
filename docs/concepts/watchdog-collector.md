@@ -22,6 +22,11 @@ A running vLLM process can still be unable to serve requests while it loads a
 large model. A separate readiness probe detects this state.
 `readiness_timeout` limits how long the watchdog waits for readiness.
 
+The watchdog treats any server exit without a stop request as a failure, even
+if the server exits with code 0 before it becomes ready. Both `on-failure` and
+`always` restart the server after a retryable failure, up to `max_restarts`.
+The `never` policy disables restarts.
+
 The `watchdog` section controls this behavior. See
 [Configuration](../reference/configuration.md).
 

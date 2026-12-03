@@ -71,7 +71,10 @@ class WatchdogConfig(BaseModel):
 
     restart_policy: Literal["always", "on-failure", "never"] = Field(
         default="on-failure",
-        description="When the watchdog should restart the child vLLM process.",
+        description=(
+            "When the watchdog restarts the vLLM process. "
+            "An unrequested exit with code 0 counts as a failure."
+        ),
     )
     unhealthy_restart_after: int = Field(
         default=120,
