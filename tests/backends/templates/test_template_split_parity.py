@@ -42,6 +42,8 @@ def _cfg(requires_ray: bool):
         exclude_nodes=None,
         node_list=None,
         mail_user=None,
+        gpu_vendor="nvidia",
+        container_gpu_args=lambda contained=False: "--nv",
     )
     return SimpleNamespace(
         backend=backend,

@@ -30,6 +30,7 @@ def _cfg(gpu_enabled, kind="nvidia_smi", requeue=True):
         exclude_nodes=None,
         node_list=None,
         mail_user=None,
+        container_gpu_args=lambda contained=False: "--nv",
     )
     return SimpleNamespace(
         backend=backend,
