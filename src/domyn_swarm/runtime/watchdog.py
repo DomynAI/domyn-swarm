@@ -455,8 +455,6 @@ def _spawn_child_and_mark_running(
         fail_reason=None,
     )
 
-    # Spawn child in a session of its own, so that its process group holds every process it
-    # starts and _stop_process_group can stop them together.
     child = subprocess.Popen(
         list(child_argv),
         stdin=subprocess.DEVNULL,
@@ -492,24 +490,31 @@ def _signal_process_group(pgid: int, sig: int) -> bool:
 
 
 def _stop_process_group(child: subprocess.Popen, grace_seconds: float) -> None:
-    """Stop the child and every process it started, and reap the child.
+    """Stop the child's process group and reap the child when it exits.
 
-    The child leads its own process group (see ``_spawn_child_and_mark_running``). Its
-    descendants, such as an inference engine's worker processes, outlive it when only the
-    child is signalled, or when it dies on its own, and keep holding resources such as GPU
-    memory that a restarted child needs. Sends SIGTERM to the group, waits up to
-    ``grace_seconds`` for it to empty, then sends SIGKILL.
+    Inference engine workers can survive the server and hold GPU memory. Give the
+    group ``grace_seconds`` after SIGTERM, then wait up to three seconds after SIGKILL.
     """
     pgid = child.pid
     _signal_process_group(pgid, signal.SIGTERM)
-    deadline = time.monotonic() + grace_seconds
-    while time.monotonic() < deadline:
-        # Reap the child first: as a zombie it would still count as a member of the group.
-        if child.poll() is not None and not _signal_process_group(pgid, 0):
-            return
-        time.sleep(0.1)
+    if _wait_for_process_group_exit(child, grace_seconds):
+        return
     _signal_process_group(pgid, signal.SIGKILL)
-    child.wait()
+    if not _wait_for_process_group_exit(child, 3.0):
+        logger.warning("Process group %s still exists after SIGKILL", pgid)
+
+
+def _wait_for_process_group_exit(child: subprocess.Popen, timeout: float) -> bool:
+    deadline = time.monotonic() + timeout
+    while True:
+        # Reap the child first: as a zombie it would still count as a member of the group.
+        if child.poll() is not None and not _signal_process_group(child.pid, 0):
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(0.1, remaining))
+        else:
+            return False
 
 
 def _restart_backoff_delay(cfg: WatchdogConfig, attempt: int) -> float:
@@ -648,7 +653,6 @@ def _monitor_child_loop(
 
     while True:
         if stop_flag.get("stop"):
-            # Graceful shutdown of the child and its descendants.
             _stop_process_group(child, cfg.kill_grace_seconds)
             _mark_state(
                 collector_address,
@@ -665,8 +669,6 @@ def _monitor_child_loop(
 
         ret = child.poll()
         if ret is not None:
-            # Child exited. Stop the processes it left behind, which would otherwise keep
-            # holding what a restarted child needs.
             _stop_process_group(child, cfg.kill_grace_seconds)
             # If it had *ever* been ready, a clean exit is still a failure from
             # the watchdog's perspective: we want to restart it.
