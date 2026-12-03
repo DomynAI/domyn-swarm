@@ -1,0 +1,6 @@
+{# Ray refuses to start on AMD GPUs when ROCR_VISIBLE_DEVICES is set and HIP_VISIBLE_DEVICES is not, and Slurm sets
+   only the former. ROCR_VISIBLE_DEVICES already narrows the devices to the step's, so HIP numbers them from 0.
+   Also rendered inside a single-quoted `bash -c` script: no single quotes here. #}
+if [ -n "${ROCR_VISIBLE_DEVICES:-}" ] && [ -z "${HIP_VISIBLE_DEVICES:-}" ]; then
+  export HIP_VISIBLE_DEVICES=$(seq -s, 0 $(( $(echo "$ROCR_VISIBLE_DEVICES" | tr , "\n" | wc -l) - 1 )))
+fi
