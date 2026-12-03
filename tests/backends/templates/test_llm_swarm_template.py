@@ -12,7 +12,7 @@ from domyn_swarm.config.slurm import GpuExporterConfig
 TPL_DIR = Path("src/domyn_swarm/templates")
 
 
-def _cfg(gpu_enabled, kind="nvidia_smi", requeue=True):
+def _cfg(gpu_enabled, kind="nvidia_smi", requeue=True, mem_per_cpu=None):
     """Build a minimal config-like object exposing the real GpuExporterConfig methods."""
     gx = GpuExporterConfig(enabled=gpu_enabled, kind=kind)
     mon = SimpleNamespace(enabled=True, mode="binary", gpu_exporter=gx)
@@ -44,6 +44,7 @@ def _cfg(gpu_enabled, kind="nvidia_smi", requeue=True):
         port=9000,
         env={"HF_HOME": "/hf"},
         mail_user=None,
+        mem_per_cpu=mem_per_cpu,
     )
 
 
@@ -112,3 +113,16 @@ def test_requeue_directive_present_when_enabled():
 def test_requeue_directive_absent_when_disabled():
     """Sites that forbid requeueing must not get the directive at all."""
     assert "#SBATCH --requeue" not in _render(_cfg(False, requeue=False))
+
+
+def test_whole_node_memory_by_default():
+    out = _render(_cfg(False))
+    assert "#SBATCH --mem=0" in out
+    assert "--mem-per-cpu" not in out
+
+
+def test_mem_per_cpu_replaces_whole_node_memory():
+    """Steps inherit the per-CPU amount, so several replicas fit in one job."""
+    out = _render(_cfg(False, mem_per_cpu="8G"))
+    assert "#SBATCH --mem-per-cpu=8G" in out
+    assert "#SBATCH --mem=0" not in out
