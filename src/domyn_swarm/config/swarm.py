@@ -87,8 +87,11 @@ class DomynLLMSwarmConfig(BaseModel):
     mem_per_cpu: str | None = Field(
         default=None,
         description=(
-            "Memory to request per CPU, e.g. `4GB`. Reserved: no backend currently "
-            "reads this field."
+            "Memory per CPU, e.g. `8G`. On Slurm, the replica job requests "
+            "`--mem-per-cpu` instead of all of the node's memory (`--mem=0`), and each "
+            "replica's job step gets its CPUs times this amount. Needed to run several "
+            "replicas in one job on partitions that share nodes and enforce memory "
+            "per step, where a step otherwise takes all of the job's memory."
         ),
     )
     wait_endpoint_s: int = Field(
