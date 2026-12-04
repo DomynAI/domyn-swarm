@@ -42,7 +42,6 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Sequence
-import contextlib
 from dataclasses import dataclass, field
 import enum
 from http.client import BadStatusLine
@@ -253,7 +252,9 @@ def build_fail_reason(
 
     if exit_code is not None:
         parts.append(f"exit_code={exit_code}")
-        if exit_code == 137:
+        if exit_code == 0:
+            parts.append("child exited with code 0 without a stop request")
+        elif exit_code == 137:
             parts.append("(likely OOM / SIGKILL)")
     if exit_signal is not None:
         try:
@@ -456,11 +457,11 @@ def _spawn_child_and_mark_running(
         fail_reason=None,
     )
 
-    # Spawn child
     child = subprocess.Popen(
         list(child_argv),
         stdin=subprocess.DEVNULL,
         text=True,
+        start_new_session=True,
     )
     pid = child.pid or 0
 
@@ -477,6 +478,45 @@ def _spawn_child_and_mark_running(
         fail_reason=None,
     )
     return child, pid
+
+
+def _signal_process_group(pgid: int, sig: int) -> bool:
+    """Send ``sig`` to a process group; return False when the group no longer exists."""
+    try:
+        os.killpg(pgid, sig)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _stop_process_group(child: subprocess.Popen, grace_seconds: float) -> None:
+    """Stop the child's process group and reap the child when it exits.
+
+    Inference engine workers can survive the server and hold GPU memory. Give the
+    group ``grace_seconds`` after SIGTERM, then wait up to three seconds after SIGKILL.
+    """
+    pgid = child.pid
+    _signal_process_group(pgid, signal.SIGTERM)
+    if _wait_for_process_group_exit(child, grace_seconds):
+        return
+    _signal_process_group(pgid, signal.SIGKILL)
+    if not _wait_for_process_group_exit(child, 3.0):
+        logger.warning("Process group %s still exists after SIGKILL", pgid)
+
+
+def _wait_for_process_group_exit(child: subprocess.Popen, timeout: float) -> bool:
+    deadline = time.monotonic() + timeout
+    while True:
+        # Reap the child first: as a zombie it would still count as a member of the group.
+        if child.poll() is not None and not _signal_process_group(child.pid, 0):
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(0.1, remaining))
+        else:
+            return False
 
 
 def _restart_backoff_delay(cfg: WatchdogConfig, attempt: int) -> float:
@@ -600,32 +640,22 @@ def _monitor_child_loop(
     restart_count: int,
     log_dir: Path,
 ) -> tuple[int, bool, str | None]:
-    """Monitor a single child process until it exits or we get a stop signal.
+    """Monitor a child until it exits, becomes unhealthy, or receives a stop request.
 
-    Returns (exit_code, should_restart).
+    Returns:
+        The exit code, restart decision, and optional failure reason.
+        An unrequested exit with code 0 returns code 1.
     """
     http_failures = 0
     http_ok_since: float | None = None
     ray_ok_since: float | None = None
     last_ray_probe = 0.0
-    fail_reason: str | None = None
     unhealthy_since: float | None = None
     started_at = time.time()
-    ever_ready = False
 
     while True:
         if stop_flag.get("stop"):
-            # Graceful shutdown
-            if child.poll() is None:
-                with contextlib.suppress(Exception):
-                    child.terminate()
-            try:
-                child.wait(timeout=cfg.kill_grace_seconds)
-            except subprocess.TimeoutExpired:
-                # Prevent watchdog crash on hung child: force-kill then mark state.
-                with contextlib.suppress(Exception):
-                    child.kill()
-                child.wait()
+            _stop_process_group(child, cfg.kill_grace_seconds)
             _mark_state(
                 collector_address,
                 meta,
@@ -641,45 +671,31 @@ def _monitor_child_loop(
 
         ret = child.poll()
         if ret is not None:
-            # Child exited.
-            # If it had *ever* been ready, a clean exit is still a failure from
-            # the watchdog's perspective: we want to restart it.
-            if ret == 0 and ever_ready:
-                ret = 1
-                fail_reason = (
-                    "child exited cleanly after being RUNNING; "
-                    "treating as failure to trigger restart"
-                )
-
-            state = ReplicaState.EXITED if ret == 0 else ReplicaState.FAILED
-
-            retryable = True
-
-            if state == ReplicaState.FAILED:
-                log_path = log_dir / "vllm.log"
-                fail_reason, retryable = build_fail_reason(
-                    exit_code=ret,
-                    log_path=log_path.as_posix() if log_path.exists() else None,
-                    exit_signal=None,
-                    restart_attempt=restart_count + 1,
-                    max_restarts=cfg.max_restarts,
-                )
+            _stop_process_group(child, cfg.kill_grace_seconds)
+            log_path = log_dir / "vllm.log"
+            fail_reason, retryable = build_fail_reason(
+                exit_code=ret,
+                log_path=log_path.as_posix() if log_path.exists() else None,
+                exit_signal=None,
+                restart_attempt=restart_count + 1,
+                max_restarts=cfg.max_restarts,
+            )
+            exit_code = ret or 1
 
             _mark_state(
                 collector_address,
                 meta,
                 cfg,
-                state=state,
+                state=ReplicaState.FAILED,
                 http_ready=False,
                 pid=pid,
-                exit_code=ret,
+                exit_code=exit_code,
                 exit_signal=None,
                 fail_reason=fail_reason,
             )
 
-            # Only restart if the failure is considered retryable
-            should_restart = _should_restart(ret, cfg, restart_count) if retryable else False
-            return ret, should_restart, fail_reason
+            should_restart = retryable and _should_restart(exit_code, cfg, restart_count)
+            return exit_code, should_restart, fail_reason
 
         # Still running → probe and update status
         now = time.time()
@@ -713,9 +729,6 @@ def _monitor_child_loop(
             json.dumps(monitor_status, separators=(",", ":")),
         )
 
-        if state == ReplicaState.RUNNING:
-            ever_ready = True
-
         if state != ReplicaState.UNHEALTHY:
             unhealthy_since = None
         else:
@@ -727,14 +740,7 @@ def _monitor_child_loop(
                 ):
                     # After sustained UNHEALTHY, restart the child and mark FAILED.
                     fail_reason = f"unhealthy_timeout>={cfg.unhealthy_restart_after}s"
-                    with contextlib.suppress(Exception):
-                        child.terminate()
-                    try:
-                        child.wait(timeout=cfg.kill_grace_seconds)
-                    except subprocess.TimeoutExpired:
-                        with contextlib.suppress(Exception):
-                            child.kill()
-                        child.wait()
+                    _stop_process_group(child, cfg.kill_grace_seconds)
 
                     raw_ret = child.returncode
                     ret = raw_ret if raw_ret not in (None, 0) else 1
@@ -908,7 +914,10 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         "--restart-policy",
         choices=["always", "on-failure", "never"],
         default="on-failure",
-        help="Restart policy for child process (default: on-failure).",
+        help=(
+            "Restart policy for the child process (default: on-failure). "
+            "An unrequested exit with code 0 counts as a failure."
+        ),
     )
     parser.add_argument(
         "--restart-backoff",

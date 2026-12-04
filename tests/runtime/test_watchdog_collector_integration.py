@@ -450,86 +450,49 @@ def test_watchdog_never_restart_policy(
     assert exit_code_db != 0
 
 
-def test_watchdog_always_restart_on_success(
+@pytest.mark.parametrize(
+    ("restart_policy", "expected_runs"),
+    [("always", 3), ("on-failure", 3), ("never", 1)],
+)
+def test_watchdog_restart_policy_on_zero_exit_before_readiness(
     collector_process,
     spawn_watchdog,
     fake_child_script,
+    restart_policy,
+    expected_runs,
 ):
-    """
-    With restart-policy=always and max-restarts=2, the watchdog should restart
-    the child even on successful exit, and we should see at least 3 runs
-    (initial + 2 restarts).
-
-    We don't rely on the watchdog exiting by itself; we terminate it from
-    the test once we've observed the expected behaviour.
-    """
     db_path, host, port, _collector_proc = collector_process
-    swarm_id = "swarm-always-restart"
-    replica_id = 0
-    node = "test-node"
-    child_port = get_free_port()
-
-    # Fake child: always_succeed -> exit 0 quickly, but may run multiple times.
-    env_overrides = {"FAKE_CHILD_MODE": "always_succeed"}
-
-    watchdog_proc, state_file, _log_dir = spawn_watchdog(
+    swarm_id = "swarm-zero-exit"
+    proc, state_file, _log_dir = spawn_watchdog(
         collector_host=host,
         collector_port=port,
         child_script=fake_child_script,
         swarm_id=swarm_id,
-        replica_id=replica_id,
-        node=node,
-        child_port=child_port,
-        extra_args=[
-            "--restart-policy",
-            "always",
-            "--max-restarts",
-            "2",
-        ],
-        env_overrides=env_overrides,
+        replica_id=0,
+        node="test-node",
+        child_port=get_free_port(),
+        extra_args=["--restart-policy", restart_policy, "--max-restarts", "2"],
+        env_overrides={"FAKE_CHILD_MODE": "always_succeed"},
     )
 
-    start = time.time()
-    timeout_s = 40.0
-    row_seen = False
+    exit_code = wait_for_proc(proc, timeout=40.0)
 
-    while time.time() - start < timeout_s:
-        # DB row?
-        row = read_replica_row(db_path, swarm_id, replica_id)
-        if row is not None:
-            row_seen = True
+    assert read_run_count(state_file) == expected_runs
+    assert exit_code == 1
 
-        # Child run count
-        runs = read_run_count(state_file)
-
-        # We want at least 3 runs: initial + 2 restarts
-        if row_seen and runs >= 3:
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        row = read_replica_row(db_path, swarm_id, 0)
+        if row is not None and row[0] == "failed":
             break
+        time.sleep(0.05)
+    else:
+        pytest.fail("Collector did not record the child failure")
 
-        # If watchdog died on its own, we can stop polling and inspect.
-        if watchdog_proc.poll() is not None:
-            break
-
-        time.sleep(0.5)
-
-    # Cleanup watchdog
-    terminate_proc_with_logs(watchdog_proc, label="watchdog")
-
-    # --- Assertions ---
-
-    assert state_file.exists(), "fake child state file was not created"
-    runs = read_run_count(state_file)
-    assert runs >= 3, f"expected at least 3 runs (initial + 2 restarts), got {runs}"
-
-    row = read_replica_row(db_path, swarm_id, replica_id)
-    assert row is not None, "no replica_status row recorded"
-    state, _http_ready, exit_code_db, _fail_reason = row
-
-    # Final state is either EXITED or RUNNING, depending on when we stopped.
-    assert state in ("exited", "running")
-    # If in EXITED, it should have been a clean exit (0).
-    if state == "exited":
-        assert exit_code_db is not None
+    _state, http_ready, recorded_exit_code, reason = row
+    assert not http_ready
+    assert recorded_exit_code == 1
+    assert reason and "child exited with code 0 without a stop request" in reason
 
 
 def test_watchdog_unhealthy_restart_after_triggers_restart(
