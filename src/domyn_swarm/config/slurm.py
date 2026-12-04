@@ -500,6 +500,32 @@ class SlurmConfig(BaseModel):
         ),
     )
 
+    gpu_vendor: Literal["nvidia", "amd"] = Field(
+        default_factory=default_for("slurm.gpu_vendor", "nvidia"),
+        description=(
+            "Vendor of the GPUs the replicas run on, which decides how the containers "
+            "see them. `nvidia` passes `--nv`. With `amd`, containers that share the "
+            "host's `/dev` get no flag, and those started with `--contain` (the Ray "
+            "template's) get the device files `/dev/kfd` and `/dev/dri` and nothing "
+            "else, since the image carries its own ROCm (`--rocm` would also bind the "
+            "host's ROCm libraries); the Ray template also sets the "
+            "`HIP_VISIBLE_DEVICES` that Ray needs where Slurm sets only "
+            "`ROCR_VISIBLE_DEVICES`. Belongs in the site `defaults.yaml` under "
+            "`slurm.gpu_vendor`."
+        ),
+    )
+
+    def container_gpu_args(self, contained: bool = False) -> str:
+        """Container runtime arguments that make the node's GPUs visible in the container.
+
+        `contained` says whether the container is started with `--contain`, which gives it a
+        minimal `/dev`. Without it the AMD device files are already there, and binding
+        `/dev/kfd` over them makes the GPU unusable (SingularityCE 4.1).
+        """
+        if self.gpu_vendor == "nvidia":
+            return "--nv"
+        return "--bind /dev/kfd,/dev/dri" if contained else ""
+
     @field_validator("numa_membind")
     @classmethod
     def _validate_numa_membind(cls, value: str | None) -> str | None:

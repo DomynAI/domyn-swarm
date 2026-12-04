@@ -50,6 +50,10 @@ RAY_LOG_DIR="$LOG_DIR/ray"
 SHARED_RAY_LOGS="$RAY_LOG_DIR/ray_logs/"
 mkdir -p "$SHARED_RAY_LOGS" "$LOCAL_RAY_LOGS"
 export REPLICA_ENV={{ swarm_directory }}/serving/replica-${REPL_ID}.env
+{% if cfg.backend.gpu_vendor == "amd" %}
+{% include "_hip_visible_devices.sh.j2" %}
+
+{% endif %}
 
 verify_container_runtimes() {
   echo "[head] checking the container runtime on every allocated node..."
@@ -69,7 +73,7 @@ function start_ray_head() {
 
   {{ numa_prefix }}"$DSWARM_CONTAINER_RUNTIME" instance start --bind $MOUNTS --contain --writable-tmpfs \
                 --env-file $REPLICA_ENV \
-                --nv "$VLLM_IMAGE" "$INSTANCE_TAG" \
+                {{ cfg.backend.container_gpu_args(contained=True) }} "$VLLM_IMAGE" "$INSTANCE_TAG" \
                 --disable-usage-stats --head --block \
                 --port=$HEAD_PORT --dashboard-host=0.0.0.0 --dashboard-port={{ cfg.backend.ray_dashboard_port }} --include-dashboard=true{{ (" --metrics-export-port=" ~ _mon.ray_metrics.port) if _ray_mon else "" }}
   echo "[head] container instance started: instance://$INSTANCE_TAG"
@@ -117,6 +121,10 @@ function start_ray_workers() {
      bash -c '
 {% include "_container_runtime.sh.j2" %}
 
+{% if cfg.backend.gpu_vendor == "amd" %}
+{% include "_hip_visible_devices.sh.j2" %}
+
+{% endif %}
        export APPTAINERENV_VLLM_HOST_IP=$(hostname -I | awk "{print \$1}")
        export SINGULARITYENV_VLLM_HOST_IP="$APPTAINERENV_VLLM_HOST_IP"
        NODE_TAG="$(hostname -s)"
@@ -135,7 +143,7 @@ function start_ray_workers() {
 
        inst="{{ job_name }}-worker"
 
-       {{ numa_prefix }}"$DSWARM_CONTAINER_RUNTIME" instance start --bind '"$MOUNTS"' --contain --writable-tmpfs --nv '"$VLLM_IMAGE"' \
+       {{ numa_prefix }}"$DSWARM_CONTAINER_RUNTIME" instance start --bind '"$MOUNTS"' --contain --writable-tmpfs {{ cfg.backend.container_gpu_args(contained=True) }} '"$VLLM_IMAGE"' \
        $inst \
           --disable-usage-stats \
           --address='"$HEAD_NODE"':'"$HEAD_PORT"' \
@@ -166,7 +174,7 @@ function start_ray_workers() {
 
 function start_vllm_server() {
   echo "[head] starting vLLM REST server ..."
-  {{ numa_prefix }}"$DSWARM_CONTAINER_RUNTIME" exec --bind $MOUNTS --nv --contain --writable-tmpfs --env VLLM_USE_PRECOMPILED=1 \
+  {{ numa_prefix }}"$DSWARM_CONTAINER_RUNTIME" exec --bind $MOUNTS {{ cfg.backend.container_gpu_args(contained=True) }} --contain --writable-tmpfs --env VLLM_USE_PRECOMPILED=1 \
            instance://"$INSTANCE_TAG" \
 {% if cfg.watchdog is not defined or cfg.watchdog.enabled %}
            python3 /opt/watchdog.py \

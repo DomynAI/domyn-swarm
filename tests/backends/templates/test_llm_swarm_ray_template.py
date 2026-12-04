@@ -33,6 +33,7 @@ def _cfg(mon_enabled, gpu_enabled, ray_metrics=None, requeue=True):
         exclude_nodes=None,
         node_list=None,
         mail_user=None,
+        container_gpu_args=lambda contained=False: "--nv",
     )
     return SimpleNamespace(
         backend=backend,
