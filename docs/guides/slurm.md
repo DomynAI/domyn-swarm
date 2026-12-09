@@ -91,30 +91,43 @@ It carries its own ROCm runtime, so the host needs only the GPU driver:
 singularity pull vllm-rocm.sif docker://vllm/vllm-openai-rocm:v0.34.0-rocm100
 ```
 
-Choose the tag of the vLLM version you need. Set `gpu_vendor: amd` in the
-`slurm` section of the site `defaults.yaml`, or under `backend` in a swarm
-configuration:
+Choose the tag of the vLLM version you need. Set `gpus_per_node` to the GPUs
+a node has, for example 8 on nodes with four MI250X (two GPUs each). Without
+`--fakeroot` or `sudo`, SingularityCE can still build `nginx.def` as a non-root
+user when `proot` is on the `PATH`.
+
+Set `gpu_vendor` to `amd`. The GPU vendor is a site property, so prefer the
+site [defaults file](../reference/configuration.md):
 
 ```yaml
+# defaults.yaml
 slurm:
   gpu_vendor: amd
 ```
 
-The containers then start without `--nv`. Those that share the host's `/dev`
-see the GPUs as they are; those of the Ray template, started with `--contain`,
-get the device files `/dev/kfd` and `/dev/dri` bound. The runtime's `--rocm` is
-not used: it would also bind the host's ROCm libraries over the image's own. Set `gpus_per_node` to the GPUs a node
-has, for example 8 on nodes with four MI250X (two GPUs each). Without
-`--fakeroot` or `sudo`, SingularityCE can still build `nginx.def` as a non-root
-user when `proot` is on the `PATH`.
+```yaml
+# or per deployment
+backend:
+  type: slurm
+  gpu_vendor: amd
+```
+
+The containers then start without `--nv`. A container that shares the host's
+`/dev` sees the GPUs without a flag. The Ray template starts its containers
+with `--contain`, so they get the device files `/dev/kfd` and `/dev/dri`
+bound. The templates do not pass the runtime's `--rocm`, because it also binds
+the host's ROCm libraries over the ones in the image.
 
 The published image has no Ray. For replicas larger than one node, build an
-image on top of it that adds Ray and starts it from `%startscript`, as
-`examples/singularity_images/vllm.def` does. With `gpu_vendor: amd` the Ray
-template sets `HIP_VISIBLE_DEVICES` where Slurm sets only
-`ROCR_VISIBLE_DEVICES`, which Ray refuses. Its containers run with
-`--contain`, so their `/tmp` is the runtime's session tmpfs (64 MB by default),
-which ROCm's compiler fills while vLLM starts. Bind the host's `/tmp`:
+image that adds Ray and starts it from `%startscript`.
+`examples/singularity_images/vllm.def` shows the pattern for the NVIDIA image.
+Change its `From:` line to the ROCm image. Ray does not start when Slurm sets
+`ROCR_VISIBLE_DEVICES` but not `HIP_VISIBLE_DEVICES`. With `gpu_vendor: amd`,
+the Ray template sets `HIP_VISIBLE_DEVICES` on the head and on every worker.
+
+The `/tmp` of a container started with `--contain` is the runtime's session
+tmpfs, 64 MB by default. The ROCm compiler fills it while vLLM starts. Bind
+the host's `/tmp` instead:
 
 ```yaml
 backend:
@@ -123,7 +136,8 @@ backend:
 ```
 
 The GPU exporter of the metrics sidecars (`nvidia_smi` or `dcgm`) supports
-NVIDIA only.
+NVIDIA only. The configuration is rejected when `gpu_vendor` is `amd` and the
+GPU exporter is enabled.
 
 ## Path validation before submission
 

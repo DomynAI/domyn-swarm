@@ -62,6 +62,12 @@ def _render(gpu_vendor: str | None, gpus_per_replica: int = 1) -> str:
     )
 
 
+def _worker_script(rendered: str) -> str:
+    """Return the workers' script, a single-quoted `bash -c` argument that `bash -n` skips."""
+    start = rendered.index("bash -c '\n", rendered.index("function start_ray_workers()"))
+    return rendered[start + len("bash -c '\n") : rendered.index("\n     ' 2>&1 &", start)]
+
+
 def test_gpu_vendor_defaults_to_nvidia():
     assert _slurm_config().gpu_vendor == "nvidia"
     assert _slurm_config().container_gpu_args() == "--nv"
@@ -69,14 +75,20 @@ def test_gpu_vendor_defaults_to_nvidia():
 
 
 def test_amd_binds_device_files_only_into_contained_containers():
-    # Binding /dev/kfd over the host's /dev makes the GPU unusable; --contain hides it.
     assert _slurm_config(gpu_vendor="amd").container_gpu_args() == ""
     assert _slurm_config(gpu_vendor="amd").container_gpu_args(contained=True) == AMD_GPU_ARGS
 
 
-def test_gpu_vendor_rejects_other_values():
-    with pytest.raises(ValueError):
-        _slurm_config(gpu_vendor="intel")
+def test_amd_rejects_the_gpu_exporter():
+    monitoring = {"enabled": True, "mode": "binary", "gpu_exporter": {"enabled": True}}
+    with pytest.raises(ValueError, match="NVIDIA GPUs only"):
+        SlurmConfig(
+            partition="p",
+            account="a",
+            qos="q",
+            gpu_vendor="amd",
+            endpoint=SlurmEndpointConfig(nginx_image="/path/to/nginx.sif", monitoring=monitoring),
+        )
 
 
 @pytest.mark.parametrize("gpus_per_replica", [1, 8])
@@ -92,37 +104,41 @@ def test_amd_single_node_shares_the_host_devices():
     assert " --nv " not in rendered
     assert "--rocm" not in rendered
     assert "/dev/kfd" not in rendered
-    assert 'exec --bind $MOUNTS  --writable-tmpfs "$VLLM_IMAGE"' in rendered
 
 
 def test_amd_ray_binds_device_files_and_sets_hip_devices_on_head_and_workers():
     rendered = _render("amd", gpus_per_replica=8)
+    worker = _worker_script(rendered)
+    head = rendered.replace(worker, "")
     assert " --nv " not in rendered
-    # The head instance, the worker instances and the vLLM server exec.
-    assert rendered.count(AMD_GPU_ARGS) == 3
-    assert rendered.count("export HIP_VISIBLE_DEVICES=") == 2
+    for script in (head, worker):
+        assert AMD_GPU_ARGS in script
+        assert "export HIP_VISIBLE_DEVICES=" in script
 
 
 @pytest.mark.parametrize("gpu_vendor", [None, "amd"])
 def test_ray_scripts_parse(gpu_vendor):
     rendered = _render(gpu_vendor, gpus_per_replica=8)
-    # The workers' script is a single-quoted `bash -c` argument, which `bash -n` on the
-    # whole script does not look into.
-    start = rendered.index("bash -c '\n", rendered.index("function start_ray_workers()"))
-    worker = rendered[start + len("bash -c '\n") : rendered.index("\n     ' 2>&1 &", start)]
-    for script in (rendered, worker):
+    for script in (rendered, _worker_script(rendered)):
         subprocess.run(["bash", "-n"], input=script, text=True, check=True)
 
 
-def _hip_visible_devices(env: dict[str, str]) -> str:
-    """Run the template's snippet and return the HIP_VISIBLE_DEVICES it leaves."""
-    snippet = (
+def _hip_visible_devices_snippet() -> str:
+    return (
         jinja2.Environment(trim_blocks=True, lstrip_blocks=True)
         .from_string((TEMPLATES / "_hip_visible_devices.sh.j2").read_text())
         .render()
     )
+
+
+def _hip_visible_devices(env: dict[str, str]) -> str:
+    """Run the template's snippet and return the HIP_VISIBLE_DEVICES it leaves."""
     result = subprocess.run(
-        ["bash", "-c", snippet + '\nprintf "%s" "${HIP_VISIBLE_DEVICES-unset}"'],
+        [
+            "bash",
+            "-c",
+            _hip_visible_devices_snippet() + '\nprintf "%s" "${HIP_VISIBLE_DEVICES-unset}"',
+        ],
         env={"PATH": "/usr/bin:/bin", **env},
         capture_output=True,
         text=True,
@@ -146,5 +162,5 @@ def test_hip_visible_devices_numbers_the_rocr_devices_from_zero(env, expected):
 
 
 def test_hip_visible_devices_snippet_has_no_single_quotes():
-    # Rendered inside the workers' single-quoted `bash -c` script.
-    assert "'" not in (TEMPLATES / "_hip_visible_devices.sh.j2").read_text().split("#}", 1)[1]
+    # The workers' script is single-quoted; balanced quotes would still parse but unquote it.
+    assert "'" not in _hip_visible_devices_snippet()

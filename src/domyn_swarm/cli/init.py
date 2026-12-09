@@ -131,6 +131,14 @@ def _prompt_walltime(label: str, default: str | None = "24:00:00") -> str:
         typer.secho("Use HH:MM:SS (e.g., 24:00:00).", fg=typer.colors.RED)
 
 
+def _prompt_choice(label: str, choices: list[str], default: str | None) -> str:
+    while True:
+        v = _prompt_str(f"{label} ({'/'.join(choices)})", default=default).lower()
+        if v in choices:
+            return v
+        typer.secho(f"Choose one of: {', '.join(choices)}.", fg=typer.colors.RED)
+
+
 def _yesno(label: str, default: bool = True) -> bool:
     return typer.confirm(label, default=default)
 
@@ -160,6 +168,11 @@ def _configure_slurm_defaults(existing: dict[str, Any]) -> dict[str, Any]:
         "(e.g. /leonardo/prod/opt); leave empty for none",
         default=",".join(_get(existing, f"{base}.system_mounts", []) or []),
         allow_empty=True,
+    )
+    gpu_vendor = _prompt_choice(
+        "GPU vendor of the compute nodes",
+        ["nvidia", "amd"],
+        default=_get(existing, f"{base}.gpu_vendor", "nvidia"),
     )
     nginx_image = _prompt_str(
         "Path to Nginx image (Singularity/Container)",
@@ -211,6 +224,7 @@ def _configure_slurm_defaults(existing: dict[str, Any]) -> dict[str, Any]:
     mount_list = [m.strip() for m in system_mounts.split(",") if m.strip()]
     if mount_list:
         _set(out, f"{base}.system_mounts", mount_list)
+    _set(out, f"{base}.gpu_vendor", gpu_vendor)
     _set(out, f"{base_endpoint}.nginx_image", nginx_image)
     _set(out, f"{base_endpoint}.port", port)
     _set(out, f"{base_endpoint}.poll_interval", poll)
