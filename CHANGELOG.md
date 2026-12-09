@@ -1,3 +1,51 @@
+## v0.37.0 (2026-12-09)
+
+### BREAKING CHANGE
+
+- DomynLLMSwarm.model is read-only. Set the model in
+DomynLLMSwarmConfig before you create the swarm.
+- Compute backends implement job_defaults(cfg), which
+returns one JobDefaults record. The default_python, default_image,
+default_resources, and default_env methods are gone.
+- Backend configuration models no longer have build(),
+and PlanBuilder is gone. Each platform package defines build_plan(cfg),
+and deploy/plans.py selects the platform from the backend type.
+- The Slurm and Lepton backends moved from
+domyn_swarm.backends.serving and domyn_swarm.backends.compute to the
+domyn_swarm.backends.slurm and domyn_swarm.backends.lepton packages.
+
+### Feat
+
+- **slurm**: gpu_vendor option to run the containers on AMD GPUs (#204)
+- **slurm**: serve on AMD GPUs with ROCm (#201)
+- **slurm**: add numa_membind to bind vLLM host memory
+
+### Fix
+
+- **slurm**: request memory per CPU when mem_per_cpu is set (#203)
+- **watchdog**: stop the child's whole process group (#202)
+- **runtime**: handle unreadable watchdog databases
+- **cli**: support Typer 0.29 and test release wheels earlier (#197)
+
+### Refactor
+
+- record the contract changes from the structure refactor
+- **tests**: group suites by topic
+- put domain helpers with the code that uses them
+- **platform**: resolve compute job defaults in one call
+- **deploy**: build deployment plans in platform packages
+- **platform**: drop duplicate job handle accessors and unused URL probe
+- **runtime**: read the watchdog database in one module
+- **platform**: pass the probe token as an argument
+- **config**: remove unused SwarmPool
+- **exceptions**: make exceptions a leaf module
+- **swarm**: make DomynLLMSwarm.model read-only
+- **state**: make SwarmStateManager a record store
+- **state**: resolve the state database path in the db module
+- **jobs**: replace checkpoint helper functions with CheckpointLayout
+- **jobs**: move frame adapters next to their execution engines
+- **jobs**: resolve job name and endpoint defaults on JobConfig
+
 ## v0.36.0 (2026-11-11)
 
 ### Feat
