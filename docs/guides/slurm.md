@@ -238,13 +238,14 @@ it. Set `mem_per_cpu` to request memory per CPU instead:
 ```yaml
 replicas: 2
 gpus_per_node: 2
+gpus_per_replica: 1
 cpus_per_task: 7
 mem_per_cpu: 8G   # the job gets 2 x 7 x 8G; each replica's step 7 x 8G
 ```
 
 The job then requests `--mem-per-cpu`, and each replica's step gets its CPUs
 times that amount. It also keeps a small swarm from being billed for a whole
-node's memory where memory counts towards the charge.
+node's memory where memory counts toward the charge.
 
 ## NUMA memory binding
 
