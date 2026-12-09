@@ -500,6 +500,38 @@ class SlurmConfig(BaseModel):
         ),
     )
 
+    gpu_vendor: Literal["nvidia", "amd"] = Field(
+        default_factory=default_for("slurm.gpu_vendor", "nvidia"),
+        description=(
+            "Vendor of the GPUs the replicas run on. `nvidia` starts the containers "
+            "with `--nv`. `amd` makes the ROCm devices visible instead and sets "
+            "`HIP_VISIBLE_DEVICES` for Ray deployments. The GPU exporter supports "
+            "`nvidia` only. Belongs in the site `defaults.yaml` under "
+            "`slurm.gpu_vendor`."
+        ),
+    )
+
+    def container_gpu_args(self, *, contained: bool = False) -> str:
+        """Container runtime arguments that make the node's GPUs visible in the container.
+
+        `contained` says whether the container is started with `--contain`, which gives it a
+        minimal `/dev`. Without it the AMD device files are already there, and binding
+        `/dev/kfd` over them makes the GPU unusable (SingularityCE 4.1).
+        """
+        if self.gpu_vendor == "nvidia":
+            return "--nv"
+        return "--bind /dev/kfd,/dev/dri" if contained else ""
+
+    @model_validator(mode="after")
+    def _validate_gpu_exporter_vendor(self) -> "SlurmConfig":
+        monitoring = self.endpoint.monitoring
+        if self.gpu_vendor == "amd" and monitoring.enabled and monitoring.gpu_exporter.enabled:
+            raise ValueError(
+                "the GPU exporter supports NVIDIA GPUs only; disable "
+                "endpoint.monitoring.gpu_exporter when gpu_vendor is 'amd'."
+            )
+        return self
+
     @field_validator("numa_membind")
     @classmethod
     def _validate_numa_membind(cls, value: str | None) -> str | None:

@@ -104,6 +104,12 @@ def test_prompt_walltime_validates(monkeypatch):
     assert out == "24:00:00"
 
 
+def test_prompt_choice_repeats_until_a_listed_choice(monkeypatch):
+    answers = iter(["intel", "AMD"])
+    monkeypatch.setattr(mod.typer, "prompt", lambda label, default=None: next(answers))
+    assert mod._prompt_choice("Vendor", ["nvidia", "amd"], default="nvidia") == "amd"
+
+
 def test_yesno_passthrough(monkeypatch):
     monkeypatch.setattr(mod.typer, "confirm", lambda label, default=True: False)
     assert mod._yesno("Q?", default=True) is False
@@ -116,7 +122,7 @@ def test_yesno_passthrough(monkeypatch):
 
 def test_configure_slurm_defaults_sets_expected_fields(monkeypatch):
     # Order of prompts in _configure_slurm_defaults:
-    # image, partition, account, qos, requeue(confirm), system_mounts,
+    # image, partition, account, qos, requeue(confirm), system_mounts, gpu_vendor,
     # nginx_image, port, poll, cpus, mem, tpc, wall, proxy_buf(confirm),
     # nginx_timeout
     prompt_answers = iter(
@@ -126,6 +132,7 @@ def test_configure_slurm_defaults_sets_expected_fields(monkeypatch):
             "acc",  # account
             "",  # qos (optional -> omitted)
             "/site/prod/opt, /site/scratch",  # system_mounts
+            "AMD",  # gpu_vendor
             "nginx.sif",  # nginx_image
             "9001",  # port
             "7",  # poll
@@ -154,6 +161,7 @@ def test_configure_slurm_defaults_sets_expected_fields(monkeypatch):
     assert "qos" not in out.get("slurm", {})
     assert out["slurm"]["requeue"] is True
     assert out["slurm"]["system_mounts"] == ["/site/prod/opt", "/site/scratch"]
+    assert out["slurm"]["gpu_vendor"] == "amd"
 
     ep = out["slurm"]["endpoint"]
     assert ep["nginx_image"] == "nginx.sif"
