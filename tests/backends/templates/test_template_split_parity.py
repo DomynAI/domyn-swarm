@@ -37,6 +37,7 @@ def _cfg(requires_ray: bool):
         partition="p",
         time_limit="1:00:00",
         requeue=True,
+        request_memory=True,
         preamble=[],
         modules=[],
         exclude_nodes=None,

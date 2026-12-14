@@ -163,6 +163,10 @@ def _configure_slurm_defaults(existing: dict[str, Any]) -> dict[str, Any]:
         "Does this cluster allow requeueing jobs (#SBATCH --requeue)?",
         default=bool(_get(existing, f"{base}.requeue", True)),
     )
+    request_memory = _yesno(
+        "Does this cluster accept memory requests (#SBATCH --mem)?",
+        default=bool(_get(existing, f"{base}.request_memory", True)),
+    )
     system_mounts = _prompt_str(
         "Site-specific bind mounts for the containers, comma-separated "
         "(e.g. /leonardo/prod/opt); leave empty for none",
@@ -221,6 +225,7 @@ def _configure_slurm_defaults(existing: dict[str, Any]) -> dict[str, Any]:
         _set(out, f"{base}.qos", qos)
     _set(out, f"{base}.account", account)
     _set(out, f"{base}.requeue", requeue)
+    _set(out, f"{base}.request_memory", request_memory)
     mount_list = [m.strip() for m in system_mounts.split(",") if m.strip()]
     if mount_list:
         _set(out, f"{base}.system_mounts", mount_list)

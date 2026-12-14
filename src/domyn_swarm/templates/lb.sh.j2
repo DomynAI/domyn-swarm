@@ -11,7 +11,9 @@
 #SBATCH --partition={{ cfg.backend.partition }}
 #SBATCH --nodes=1
 #SBATCH --cpus-per-task={{ cfg.backend.endpoint.cpus_per_task }}
+{% if cfg.backend.request_memory %}
 #SBATCH --mem={{ cfg.backend.endpoint.mem }}
+{% endif %}
 #SBATCH --threads-per-core={{ cfg.backend.endpoint.threads_per_core }}
 #SBATCH --time={{ cfg.backend.endpoint.wall_time }}
 #SBATCH --output={{ swarm_directory }}/logs/endpoint/lb.out

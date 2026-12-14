@@ -12,7 +12,7 @@ from domyn_swarm.config.slurm import GpuExporterConfig
 TPL_DIR = Path("src/domyn_swarm/templates")
 
 
-def _cfg(gpu_enabled, kind="nvidia_smi", requeue=True, mem_per_cpu=None):
+def _cfg(gpu_enabled, kind="nvidia_smi", requeue=True, mem_per_cpu=None, request_memory=True):
     """Build a minimal config-like object exposing the real GpuExporterConfig methods."""
     gx = GpuExporterConfig(enabled=gpu_enabled, kind=kind)
     mon = SimpleNamespace(enabled=True, mode="binary", gpu_exporter=gx)
@@ -25,6 +25,7 @@ def _cfg(gpu_enabled, kind="nvidia_smi", requeue=True, mem_per_cpu=None):
         partition="p",
         time_limit="1:00:00",
         requeue=requeue,
+        request_memory=request_memory,
         preamble=[],
         modules=[],
         exclude_nodes=None,
@@ -127,3 +128,9 @@ def test_mem_per_cpu_replaces_whole_node_memory():
     out = _render(_cfg(False, mem_per_cpu="8G"))
     assert "#SBATCH --mem-per-cpu=8G" in out
     assert "#SBATCH --mem=0" not in out
+
+
+def test_no_memory_directive_when_request_memory_is_off():
+    """MN5 rejects any job that names a memory amount, even `--mem=0`."""
+    out = _render(_cfg(False, request_memory=False))
+    assert "#SBATCH --mem" not in out

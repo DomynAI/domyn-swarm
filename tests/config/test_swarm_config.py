@@ -1,10 +1,13 @@
 # SPDX-FileCopyrightText: 2025-2026 Domyn
 # SPDX-License-Identifier: Apache-2.0
 
+from pydantic import ValidationError
+import pytest
+
 from domyn_swarm.config.swarm import DomynLLMSwarmConfig
 
 
-def _cfg(*, gpus_per_replica, gpus_per_node, replicas, backend_extra=None):
+def _cfg(*, gpus_per_replica, gpus_per_node, replicas, backend_extra=None, **extra):
     """Build a validated swarm config with a fresh backend dict each call.
 
     The validator mutates the backend dict (e.g. sets ``requires_ray``), so
@@ -30,6 +33,7 @@ def _cfg(*, gpus_per_replica, gpus_per_node, replicas, backend_extra=None):
             "gpus_per_replica": gpus_per_replica,
             "gpus_per_node": gpus_per_node,
             "backend": backend,
+            **extra,
         }
     )
 
@@ -196,3 +200,19 @@ def test_requeue_can_be_disabled():
         backend_extra={"requeue": False},
     )
     assert cfg.backend.requeue is False
+
+
+def test_request_memory_defaults_to_enabled():
+    cfg = _cfg(gpus_per_replica=1, gpus_per_node=4, replicas=2)
+    assert cfg.backend.request_memory is True
+
+
+def test_mem_per_cpu_requires_request_memory():
+    with pytest.raises(ValidationError, match="mem_per_cpu"):
+        _cfg(
+            gpus_per_replica=1,
+            gpus_per_node=4,
+            replicas=2,
+            backend_extra={"request_memory": False},
+            mem_per_cpu="8G",
+        )

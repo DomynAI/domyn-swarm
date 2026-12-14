@@ -435,6 +435,17 @@ class SlurmConfig(BaseModel):
             "a failed replica then stays down instead of coming back."
         ),
     )
+    request_memory: bool = Field(
+        default_factory=default_for("slurm.request_memory", True),
+        description=(
+            "Request memory in the replica and load-balancer jobs: `--mem=0` or "
+            "`--mem-per-cpu` for the replicas, `endpoint.mem` for the load balancer. "
+            "Turn it off on sites that reject any memory request and derive memory "
+            "from the CPU count, such as MareNostrum 5. It cannot be off together "
+            "with `mem_per_cpu`. Belongs in the site `defaults.yaml` under "
+            "`slurm.request_memory`."
+        ),
+    )
     exclude_nodes: str | None = Field(
         default=None,
         description=("Nodes to exclude, passed through to Slurm, e.g. `node[001-004]`."),
