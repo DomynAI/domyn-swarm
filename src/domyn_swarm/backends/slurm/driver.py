@@ -16,9 +16,6 @@ from domyn_swarm.config.router import VllmRouter
 from domyn_swarm.config.slurm import SlurmConfig
 from domyn_swarm.config.swarm import DomynLLMSwarmConfig
 from domyn_swarm.helpers.logger import setup_logger
-import domyn_swarm.runtime.collector as collector_mod
-import domyn_swarm.runtime.lb_supervisor as supervisor_mod
-import domyn_swarm.runtime.watchdog as watchdog_mod
 import domyn_swarm.runtime.watchdog_args as watchdog_args_mod
 
 logger = setup_logger(__name__)
@@ -93,13 +90,15 @@ class SlurmDriver:
             is_folder=_is_folder,
             cuda_visible_devices=_get_device_slices(gpus_per_node, gpus_per_replica),
             swarm_directory=swarm_directory,
-            watchdog_script_path=Path(watchdog_mod.__file__).resolve().as_posix(),
+            watchdog_script_path=self._copy_to_swarm_mounts(
+                "domyn_swarm.runtime", "watchdog.py", swarm_directory
+            ),
             build_watchdog_args=watchdog_args_mod.build_watchdog_args,
             args_to_str=watchdog_args_mod.args_to_str,
             dswarm_agent_version=domyn_swarm.__version__,
-            dcgm_core_counters_path=Path(
-                str(resources.files("domyn_swarm.data.dcgm").joinpath("core-counters.csv"))
-            ).as_posix(),
+            dcgm_core_counters_path=self._copy_to_swarm_mounts(
+                "domyn_swarm.data.dcgm", "core-counters.csv", swarm_directory
+            ),
         )
 
         with tempfile.NamedTemporaryFile("w", delete=False, suffix=".sbatch") as fh:
@@ -162,6 +161,26 @@ class SlurmDriver:
         script_path = self._write_endpoint_script(job_name, replicas, swarm_directory)
         shutil.move(script_path, Path(swarm_directory) / "serving" / "lb.sh")
 
+    @staticmethod
+    def _copy_to_swarm_mounts(package: str, name: str, swarm_directory: str | Path) -> str:
+        """Copy a package file the jobs mount into the swarm's `mounts/` directory; return its path.
+
+        The jobs mount it on the compute nodes, which may not see where domyn-swarm is
+        installed: when it runs from a container on the login node, its files exist
+        only in that container. The swarm directory is shared with the compute nodes,
+        as the jobs write their logs there.
+
+        Args:
+            package: The package holding the file, e.g. `domyn_swarm.runtime`.
+            name: The file's name in that package, e.g. `watchdog.py`.
+            swarm_directory: The swarm's directory.
+        """
+        mounts_dir = Path(swarm_directory) / "mounts"
+        mounts_dir.mkdir(parents=True, exist_ok=True)
+        target = mounts_dir / name
+        target.write_bytes(resources.files(package).joinpath(name).read_bytes())
+        return target.resolve().as_posix()
+
     def _write_endpoint_script(self, job_name: str, replicas: int, swarm_directory: str) -> str:
         """Render the nginx and Prometheus configs and the LB script; return the script path."""
         backend = self.cfg.backend
@@ -218,8 +237,12 @@ class SlurmDriver:
             job_name=job_name,
             replicas=replicas,
             swarm_directory=swarm_directory,
-            collector_script_path=Path(collector_mod.__file__).resolve().as_posix(),
-            supervisor_script_path=Path(supervisor_mod.__file__).resolve().as_posix(),
+            collector_script_path=self._copy_to_swarm_mounts(
+                "domyn_swarm.runtime", "collector.py", swarm_directory
+            ),
+            supervisor_script_path=self._copy_to_swarm_mounts(
+                "domyn_swarm.runtime", "lb_supervisor.py", swarm_directory
+            ),
         )
 
         with tempfile.NamedTemporaryFile("w", delete=False, suffix=".sbatch") as fh:

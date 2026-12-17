@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import logging
+from pathlib import Path
 from unittest.mock import ANY, MagicMock, patch
 
 import jinja2
@@ -15,6 +16,11 @@ from domyn_swarm.config.slurm import (
     SlurmEndpointConfig,
 )
 from domyn_swarm.config.swarm import DomynLLMSwarmConfig
+import domyn_swarm.runtime.collector as collector_mod
+import domyn_swarm.runtime.lb_supervisor as supervisor_mod
+import domyn_swarm.runtime.watchdog as watchdog_mod
+
+PACKAGE_DIR = Path(slurm_driver_mod.__file__).resolve().parents[2]
 
 
 @pytest.fixture
@@ -151,6 +157,76 @@ def test_submit_endpoint_writes_static_server_conf(mock_check_output, slurm_driv
     server_conf = swarm_dir / "serving" / "10-server.conf"
     assert server_conf.exists()
     assert "proxy_pass http://llm;" in server_conf.read_text()
+
+
+def _rendering_config(tmp_path) -> DomynLLMSwarmConfig:
+    """A config that renders the packaged templates, with every runtime file mounted."""
+    return DomynLLMSwarmConfig.model_validate(
+        {
+            "name": "s",
+            "model": "/models/m",
+            "image": "/images/vllm.sif",
+            "replicas": 4,
+            "gpus_per_replica": 1,
+            "gpus_per_node": 4,
+            "home_directory": str(tmp_path),
+            "backend": {
+                "type": "slurm",
+                "account": "a",
+                "partition": "p",
+                "qos": "q",
+                "endpoint": {
+                    "nginx_image": "/images/nginx.sif",
+                    # the DCGM exporter is the only job that mounts core-counters.csv
+                    "monitoring": {
+                        "enabled": True,
+                        "prometheus_image": "/images/prometheus.sif",
+                        "nginx_exporter_image": "/images/nginx-exporter.sif",
+                        "gpu_exporter": {"enabled": True, "kind": "dcgm"},
+                    },
+                },
+            },
+        }
+    )
+
+
+def test_jobs_mount_every_runtime_file_from_the_swarm_directory(tmp_path):
+    cfg = _rendering_config(tmp_path)
+    swarm_dir = tmp_path / "swarm"
+    driver = SlurmDriver(cfg)
+    scripts: list[str] = []
+
+    def fake_sbatch(cmd, **_):
+        scripts.append(Path(cmd[-1]).read_text())
+        return "123"
+
+    # fakes only check_output, i.e. the sbatch call: nothing is submitted, the rest runs for real
+    with patch(
+        "domyn_swarm.backends.slurm.driver.subprocess.check_output", side_effect=fake_sbatch
+    ):
+        driver.submit_replicas(
+            "s",
+            replicas=4,
+            nodes=1,
+            gpus_per_node=4,
+            gpus_per_replica=1,
+            replicas_per_node=4,
+            swarm_directory=str(swarm_dir),
+        )
+    driver.stage_colocated_endpoint("s", cfg.replicas, str(swarm_dir))
+    script = scripts[0] + (swarm_dir / "serving" / "lb.sh").read_text()
+
+    mounts_dir = (swarm_dir / "mounts").resolve()
+    for source, target in [
+        (Path(watchdog_mod.__file__), "/opt/watchdog.py"),
+        (Path(collector_mod.__file__), "/opt/watchdog_collector.py"),
+        (Path(supervisor_mod.__file__), "/opt/lb_supervisor.py"),
+        (PACKAGE_DIR / "data" / "dcgm" / "core-counters.csv", "/etc/dcgm-exporter/core.csv"),
+    ]:
+        copy = mounts_dir / source.name
+        assert f"{copy.as_posix()}:{target}" in script
+        assert copy.read_bytes() == source.read_bytes()
+    assert PACKAGE_DIR.as_posix() not in script
 
 
 @patch("domyn_swarm.backends.slurm.driver.subprocess.check_output")
