@@ -122,7 +122,8 @@ def test_yesno_passthrough(monkeypatch):
 
 def test_configure_slurm_defaults_sets_expected_fields(monkeypatch):
     # Order of prompts in _configure_slurm_defaults:
-    # image, partition, account, qos, requeue(confirm), system_mounts, gpu_vendor,
+    # image, partition, account, qos, requeue(confirm), request_memory(confirm),
+    # system_mounts, gpu_vendor,
     # nginx_image, port, poll, cpus, mem, tpc, wall, proxy_buf(confirm),
     # nginx_timeout
     prompt_answers = iter(
@@ -148,7 +149,7 @@ def test_configure_slurm_defaults_sets_expected_fields(monkeypatch):
         # default is sometimes str(int) or string; we ignore it here
         return next(prompt_answers)
 
-    # confirm is used for requeue and proxy buffering in this flow
+    # confirm is used for requeue, request_memory and proxy buffering in this flow
     monkeypatch.setattr(mod.typer, "prompt", fake_prompt)
     monkeypatch.setattr(mod.typer, "confirm", lambda label, default=True: True)
 
@@ -160,6 +161,7 @@ def test_configure_slurm_defaults_sets_expected_fields(monkeypatch):
     assert out["slurm"]["account"] == "acc"
     assert "qos" not in out.get("slurm", {})
     assert out["slurm"]["requeue"] is True
+    assert out["slurm"]["request_memory"] is True
     assert out["slurm"]["system_mounts"] == ["/site/prod/opt", "/site/scratch"]
     assert out["slurm"]["gpu_vendor"] == "amd"
 

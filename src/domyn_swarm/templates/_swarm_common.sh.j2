@@ -14,7 +14,8 @@
 #SBATCH --ntasks-per-node=1
 #SBATCH --gres=gpu:{{ cfg.gpus_per_node }}
 #SBATCH --cpus-per-task={{ cfg.cpus_per_task }}
-{% if cfg.mem_per_cpu %}
+{% if not cfg.backend.request_memory %}
+{% elif cfg.mem_per_cpu %}
 #SBATCH --mem-per-cpu={{ cfg.mem_per_cpu }}
 {% else %}
 #SBATCH --mem=0

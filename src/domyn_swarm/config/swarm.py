@@ -303,6 +303,17 @@ class DomynLLMSwarmConfig(BaseModel):
         return self
 
     @model_validator(mode="after")
+    def _reject_mem_per_cpu_without_memory_requests(self) -> "DomynLLMSwarmConfig":
+        from domyn_swarm.config.slurm import SlurmConfig
+
+        be = self.backend
+        if isinstance(be, SlurmConfig) and self.mem_per_cpu and not be.request_memory:
+            raise ValueError(
+                "mem_per_cpu needs backend.request_memory, which this config turns off"
+            )
+        return self
+
+    @model_validator(mode="after")
     def _reject_dynamo_with_ray(self) -> "DomynLLMSwarmConfig":
         from domyn_swarm.config.slurm import SlurmConfig
 

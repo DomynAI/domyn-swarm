@@ -11,7 +11,7 @@ from domyn_swarm.config.router import NginxRouter
 TPL_DIR = Path("src/domyn_swarm/templates")
 
 
-def _cfg(gpu_enabled, ray_enabled=False):
+def _cfg(gpu_enabled, ray_enabled=False, request_memory=True):
     gx = SimpleNamespace(enabled=gpu_enabled, port=9835, kind="nvidia_smi")
     rx = SimpleNamespace(enabled=ray_enabled, port=8090)
     mon = SimpleNamespace(
@@ -28,9 +28,15 @@ def _cfg(gpu_enabled, ray_enabled=False):
         gpu_exporter=gx,
         ray_metrics=rx,
     )
-    ep = SimpleNamespace(port=9000, collector_port=9100, monitoring=mon, router=NginxRouter())
+    ep = SimpleNamespace(
+        port=9000, collector_port=9100, monitoring=mon, router=NginxRouter(), mem="16GB"
+    )
     backend = SimpleNamespace(
-        endpoint=ep, requires_ray=False, ray_dashboard_port=8265, ray_port=6379
+        endpoint=ep,
+        requires_ray=False,
+        ray_dashboard_port=8265,
+        ray_port=6379,
+        request_memory=request_memory,
     )
     return SimpleNamespace(backend=backend)
 
@@ -67,3 +73,11 @@ def test_supervisor_gets_emit_ray_targets_when_enabled():
 
 def test_supervisor_no_emit_ray_targets_when_disabled():
     assert _render(_cfg(False, ray_enabled=False)).count("--emit-ray-targets") == 0
+
+
+def test_memory_directive_present_by_default():
+    assert "#SBATCH --mem=16GB" in _render(_cfg(False))
+
+
+def test_no_memory_directive_when_request_memory_is_off():
+    assert "#SBATCH --mem" not in _render(_cfg(False, request_memory=False))
