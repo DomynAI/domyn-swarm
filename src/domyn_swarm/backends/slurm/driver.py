@@ -243,6 +243,9 @@ class SlurmDriver:
             supervisor_script_path=self._copy_to_swarm_mounts(
                 "domyn_swarm.runtime", "lb_supervisor.py", swarm_directory
             ),
+            thunderagent_policy_path=self._copy_to_swarm_mounts(
+                "domyn_swarm.templates.routers", "dynamo_thunderagent.yaml", swarm_directory
+            ),
         )
 
         with tempfile.NamedTemporaryFile("w", delete=False, suffix=".sbatch") as fh:

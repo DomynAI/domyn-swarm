@@ -5,7 +5,6 @@ from pydantic import TypeAdapter, ValidationError
 import pytest
 
 from domyn_swarm.config.router import (
-    THUNDERAGENT_POLICY,
     DynamoRouter,
     NginxRouter,
     RamjetRouter,
@@ -84,14 +83,22 @@ def test_ramjet_policy_env():
     assert RamjetRouter(image="/r.sif", policy="load").policy_env() == {"RJ_AFFINITY": "load"}
 
 
-def test_dynamo_frontend_args_per_policy():
-    assert DynamoRouter(policy="round_robin").frontend_args() == ["--router-mode", "round-robin"]
-    assert DynamoRouter(policy="kv").frontend_args() == [
+@pytest.fixture
+def shipped_policy(tmp_path) -> str:
+    return str(tmp_path / "mounts" / "dynamo_thunderagent.yaml")
+
+
+def test_dynamo_frontend_args_per_policy(shipped_policy):
+    assert DynamoRouter(policy="round_robin").frontend_args(shipped_policy) == [
+        "--router-mode",
+        "round-robin",
+    ]
+    assert DynamoRouter(policy="kv").frontend_args(shipped_policy) == [
         "--router-mode",
         "kv",
         "--router-kv-events",
     ]
-    assert DynamoRouter().frontend_args() == [
+    assert DynamoRouter().frontend_args(shipped_policy) == [
         "--router-mode",
         "kv",
         "--router-kv-events",
@@ -100,24 +107,28 @@ def test_dynamo_frontend_args_per_policy():
         "--router-session-affinity-ttl-secs",
         "1800",
     ]
-    ta = DynamoRouter(policy="thunderagent", session_affinity_ttl_s=600).frontend_args()
-    assert ta[-2:] == ["--router-policy-config", str(THUNDERAGENT_POLICY)]
+    ta = DynamoRouter(policy="thunderagent", session_affinity_ttl_s=600).frontend_args(
+        shipped_policy
+    )
+    assert ta[-2:] == ["--router-policy-config", shipped_policy]
     assert "600" in ta
 
 
-def test_dynamo_user_policy_config_replaces_shipped_file(tmp_path):
+def test_dynamo_user_policy_config_replaces_shipped_file(tmp_path, shipped_policy):
     own = tmp_path / "p.yaml"
     router = DynamoRouter(policy="thunderagent", policy_config=own)
-    assert router.resolved_policy_config() == str(own)
+    assert router.resolved_policy_config(shipped_policy) == str(own)
 
 
 @pytest.mark.parametrize(
     ("policy", "loaded"),
     [("thunderagent", True), ("kv_session_affinity", True), ("kv", False), ("round_robin", False)],
 )
-def test_dynamo_policy_config_reaches_only_the_session_policies(tmp_path, policy, loaded):
+def test_dynamo_policy_config_reaches_only_the_session_policies(
+    tmp_path, shipped_policy, policy, loaded
+):
     own = str(tmp_path / "p.yaml")
-    args = DynamoRouter(policy=policy, policy_config=own).frontend_args()
+    args = DynamoRouter(policy=policy, policy_config=own).frontend_args(shipped_policy)
     assert (own in args) is loaded
 
 
@@ -138,10 +149,6 @@ def test_router_env_accepts_shell_identifiers():
         {"type": "dynamo", "env": {"DYN_LOG": "debug", "_x1": "y"}}
     )
     assert router.env == {"DYN_LOG": "debug", "_x1": "y"}
-
-
-def test_thunderagent_policy_file_ships():
-    assert THUNDERAGENT_POLICY.is_file()
 
 
 def test_metrics_targets():

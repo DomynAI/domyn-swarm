@@ -1,5 +1,5 @@
 {% from "routers/_common.sh.j2" import restart_on_replica_change, router_wait_healthy, sh_quote %}
-{% set binds = [router.venv, router.resolved_policy_config()] | reject("none") %}
+{% set binds = [router.venv, router.resolved_policy_config(thunderagent_policy_path)] | reject("none") %}
 ROUTER_PORT={{ router.port }}
 ROUTER_LOG="$HOST_DIR/logs/router.log"
 ROUTER_PID_FILE="$HOST_DIR/run/router.pid"
@@ -19,7 +19,7 @@ router_start() {
             {{ sh_quote(router.venv ~ "/bin/python") if router.venv else "python3" }} -m dynamo.frontend --http-host 127.0.0.1 --http-port $ROUTER_PORT \
             --namespace {{ job_name }} \
             --discovery-backend file --request-plane tcp --event-plane zmq \
-            {%+ for arg in router.frontend_args() + router.args %}{{ sh_quote(arg) }} {% endfor %}\
+            {%+ for arg in router.frontend_args(thunderagent_policy_path) + router.args %}{{ sh_quote(arg) }} {% endfor %}\
             >>"$ROUTER_LOG" 2>&1
     ) &
     ROUTER_PID=$!
