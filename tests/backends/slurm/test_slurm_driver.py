@@ -159,7 +159,7 @@ def test_submit_endpoint_writes_static_server_conf(mock_check_output, slurm_driv
     assert "proxy_pass http://llm;" in server_conf.read_text()
 
 
-def _rendering_config(tmp_path) -> DomynLLMSwarmConfig:
+def _rendering_config(tmp_path, router: dict | None = None) -> DomynLLMSwarmConfig:
     """A config that renders the packaged templates, with every runtime file mounted."""
     return DomynLLMSwarmConfig.model_validate(
         {
@@ -177,6 +177,7 @@ def _rendering_config(tmp_path) -> DomynLLMSwarmConfig:
                 "qos": "q",
                 "endpoint": {
                     "nginx_image": "/images/nginx.sif",
+                    "router": router or {"type": "nginx"},
                     # the DCGM exporter is the only job that mounts core-counters.csv
                     "monitoring": {
                         "enabled": True,
@@ -226,6 +227,20 @@ def test_jobs_mount_every_runtime_file_from_the_swarm_directory(tmp_path):
         copy = mounts_dir / source.name
         assert f"{copy.as_posix()}:{target}" in script
         assert copy.read_bytes() == source.read_bytes()
+    assert PACKAGE_DIR.as_posix() not in script
+
+
+def test_dynamo_frontend_loads_the_thunderagent_policy_from_the_swarm_directory(tmp_path):
+    cfg = _rendering_config(tmp_path, router={"type": "dynamo", "policy": "thunderagent"})
+    swarm_dir = tmp_path / "swarm"
+    SlurmDriver(cfg).stage_colocated_endpoint("s", cfg.replicas, str(swarm_dir))
+    script = (swarm_dir / "serving" / "lb.sh").read_text()
+
+    copy = (swarm_dir / "mounts" / "dynamo_thunderagent.yaml").resolve()
+    shipped = PACKAGE_DIR / "templates" / "routers" / "dynamo_thunderagent.yaml"
+    assert copy.read_bytes() == shipped.read_bytes()
+    assert f'--bind "$HOST_DIR",{copy.as_posix()} ' in script
+    assert f"--router-policy-config {copy.as_posix()} " in script
     assert PACKAGE_DIR.as_posix() not in script
 
 

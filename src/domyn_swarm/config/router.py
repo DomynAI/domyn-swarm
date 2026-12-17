@@ -4,16 +4,11 @@
 """Load-balancer router selection for the Slurm endpoint."""
 
 import json
-from pathlib import Path
 from typing import Annotated, ClassVar, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from domyn_swarm import utils
-
-THUNDERAGENT_POLICY = (
-    Path(__file__).parent.parent / "templates" / "routers" / ("dynamo_thunderagent.yaml")
-)
 
 _PROGRAM_SCHEDULING_CONFIG = {"program_scheduling_enable_key": "auto", "global_queue": True}
 
@@ -208,16 +203,26 @@ class DynamoRouter(_RouterBase):
         """Whether the policy routes on the KV-cache events that workers publish."""
         return self.policy != "round_robin"
 
-    def resolved_policy_config(self) -> str | None:
-        """Return the policy YAML the frontend loads, or `None` when it needs none."""
+    def resolved_policy_config(self, thunderagent_policy: str) -> str | None:
+        """Return the policy YAML the frontend loads, or `None` when it needs none.
+
+        Args:
+            thunderagent_policy: Path to the shipped ThunderAgent policy file as the
+                compute nodes see it.
+        """
         if self.policy_config is not None:
             return str(self.policy_config)
         if self.policy == "thunderagent":
-            return str(THUNDERAGENT_POLICY)
+            return thunderagent_policy
         return None
 
-    def frontend_args(self) -> list[str]:
-        """Return the frontend command-line arguments that select `policy`."""
+    def frontend_args(self, thunderagent_policy: str) -> list[str]:
+        """Return the frontend command-line arguments that select `policy`.
+
+        Args:
+            thunderagent_policy: Path to the shipped ThunderAgent policy file as the
+                compute nodes see it.
+        """
         if not self.uses_kv_events:
             return ["--router-mode", "round-robin"]
         args = ["--router-mode", "kv", "--router-kv-events"]
@@ -229,7 +234,7 @@ class DynamoRouter(_RouterBase):
             "--router-session-affinity-ttl-secs",
             str(self.session_affinity_ttl_s),
         ]
-        policy_config = self.resolved_policy_config()
+        policy_config = self.resolved_policy_config(thunderagent_policy)
         if policy_config is not None:
             args += ["--router-policy-config", policy_config]
         return args

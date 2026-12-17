@@ -17,11 +17,12 @@ from domyn_swarm.backends.slurm.driver import (
     _get_device_slices as get_device_slices,
     _is_folder as is_folder,
 )
-from domyn_swarm.config.router import THUNDERAGENT_POLICY, RamjetRouter, VllmRouter
+from domyn_swarm.config.router import RamjetRouter, VllmRouter
 from domyn_swarm.config.swarm import DomynLLMSwarmConfig
 from domyn_swarm.runtime import watchdog_args
 
 TPL_DIR = Path(__file__).resolve().parents[3] / "src" / "domyn_swarm" / "templates"
+THUNDERAGENT_POLICY_PATH = "/swarm/s1/mounts/dynamo_thunderagent.yaml"
 
 
 def _env() -> jinja2.Environment:
@@ -64,6 +65,7 @@ def _render_lb(router: dict) -> str:
             swarm_directory="/swarm/s1",
             collector_script_path="/opt/watchdog_collector.py",
             supervisor_script_path="/opt/lb_supervisor.py",
+            thunderagent_policy_path=THUNDERAGENT_POLICY_PATH,
         )
     )
 
@@ -664,7 +666,7 @@ def test_dynamo_frontend_binds_the_venv_and_the_policy_file():
     assert _bind_list(out, "-m dynamo.frontend") == [
         "$HOST_DIR",
         "/shared/dyn-venv",
-        str(THUNDERAGENT_POLICY),
+        THUNDERAGENT_POLICY_PATH,
     ]
 
 
@@ -698,7 +700,12 @@ def _run_dynamo_frontend(tmp_path: Path, health_check: str, script: str):
     fragment.write_text(
         _env()
         .get_template("routers/dynamo.sh.j2")
-        .render(router=cfg.backend.endpoint.router, cfg=cfg, job_name="job")
+        .render(
+            router=cfg.backend.endpoint.router,
+            cfg=cfg,
+            job_name="job",
+            thunderagent_policy_path=THUNDERAGENT_POLICY_PATH,
+        )
     )
     return subprocess.run(
         [
