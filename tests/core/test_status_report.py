@@ -75,6 +75,8 @@ def test_payload_matches_schema_v1_keys(tmp_path: Path, monkeypatch: pytest.Monk
     assert set(payload) == {
         "schema_version",
         "name",
+        "base_name",
+        "fingerprint",
         "backend",
         "phase",
         "state",
@@ -90,6 +92,8 @@ def test_payload_matches_schema_v1_keys(tmp_path: Path, monkeypatch: pytest.Monk
     assert payload["ready"] is True
     assert payload["endpoint"] == "http://lb:9000"
     assert payload["errors"] is None
+    assert payload["base_name"] == "fake"
+    assert payload["fingerprint"].startswith("v1:")
 
 
 def test_router_type_is_none_for_non_slurm_backend() -> None:
