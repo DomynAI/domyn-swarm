@@ -15,6 +15,7 @@ import typer
 class ExitCode(IntEnum):
     """Process exit statuses of the deployment commands."""
 
+    DEPLOY_FAILED = 1
     CONFIG_ERROR = 2
     NO_MATCH = 3
 
