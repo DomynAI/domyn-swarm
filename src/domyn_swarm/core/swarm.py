@@ -278,19 +278,29 @@ class DomynLLMSwarm(BaseModel):
         return self._deployment_cache
 
     def __enter__(self):
-        # Before anything is created on disk. Skipped when re-attaching: a
-        # deployed swarm's resources exist whatever its images look like now.
-        if self.serving_handle is None and self.preflight:
+        # If instantiating from state, the swarm will be already deployed,
+        # so just return self
+        if self.serving_handle is not None:
+            self.ensure_directories()
+            return self
+
+        self._submit()
+        self._await_ready()
+        return self
+
+    def _submit(self) -> None:
+        """Create the deployment and persist its record without waiting for it.
+
+        Leaves the swarm with a serving handle but no ready endpoint. Call
+        :meth:`_await_ready` afterwards.
+        """
+        # Before anything is created on disk.
+        if self.preflight:
             from domyn_swarm.config.preflight import raise_on_path_problems
 
             raise_on_path_problems(self.cfg)
 
         self.ensure_directories()
-
-        # If instantiating from state, the swarm will be already deployed,
-        # so just return self
-        if self.serving_handle is not None:
-            return self
 
         assert self._deployment is not None
 
@@ -302,15 +312,26 @@ class DomynLLMSwarm(BaseModel):
 
         # Record the handle and persist it *before* waiting for readiness. From
         # here on the platform holds real resources, so both this object and the
-        # state DB must know about them -- otherwise a failure below would strand
-        # the allocation with no way for `domyn-swarm down` to find it.
+        # state DB must know about them -- otherwise a failure in the wait would
+        # strand the allocation with no way for `domyn-swarm down` to find it.
         self.serving_handle = handle
         self._persist(self.name)
 
+    def _await_ready(self, *, cleanup_on_failure: bool = True) -> None:
+        """Wait for the serving endpoint, then record the ready handle.
+
+        Works on a swarm that another process submitted and that was adopted
+        from state, because the deployment already holds the handle.
+
+        Args:
+            cleanup_on_failure: Release the allocation when the wait fails. Pass
+                ``False`` for a deployment this process does not own.
+        """
+        assert self._deployment is not None
+
+        timeout_s = self._plan.context(self.swarm_dir, self.cfg.wait_endpoint_s).timeout_s
         try:
-            handle = self._deployment.wait_ready(
-                timeout_s=ctx.timeout_s or self.cfg.wait_endpoint_s
-            )
+            handle = self._deployment.wait_ready(timeout_s=timeout_s or self.cfg.wait_endpoint_s)
 
             # Update the handle and deployment with the ready state
             self.serving_handle = handle
@@ -322,10 +343,9 @@ class DomynLLMSwarm(BaseModel):
         except Exception:
             # KeyboardInterrupt is deliberately not caught: interrupting `up` is a
             # user decision, and the CLI asks whether to cancel or keep waiting.
-            self._cleanup_failed_startup()
+            if cleanup_on_failure:
+                self._cleanup_failed_startup()
             raise
-
-        return self
 
     def _cleanup_failed_startup(self) -> None:
         """Release resources allocated by a startup that did not complete.
