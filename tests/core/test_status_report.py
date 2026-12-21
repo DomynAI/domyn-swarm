@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2025-2026 Domyn
 # SPDX-License-Identifier: Apache-2.0
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -12,6 +12,7 @@ from domyn_swarm.core.state.state_manager import SwarmStateManager
 from domyn_swarm.core.status_report import (
     StatusInputs,
     build_status_payload,
+    collect_status_inputs,
     parse_slurm_time_limit,
     router_type,
 )
@@ -88,9 +89,10 @@ def test_payload_matches_schema_v1_keys(tmp_path: Path, monkeypatch: pytest.Monk
     }
     assert payload["ready"] is True
     assert payload["endpoint"] == "http://lb:9000"
+    assert payload["errors"] is None
 
 
-def test_router_type_is_none_for_non_slurm_backend(tmp_path: Path) -> None:
+def test_router_type_is_none_for_non_slurm_backend() -> None:
     class _Cfg:
         backend = object()
 
@@ -115,3 +117,117 @@ def test_router_type_is_none_for_non_slurm_backend(tmp_path: Path) -> None:
 )
 def test_parse_slurm_time_limit(value: str, expected: timedelta | None) -> None:
     assert parse_slurm_time_limit(value) == expected
+
+
+def _payload(swarm: DomynLLMSwarm, inputs: StatusInputs) -> dict:
+    return build_status_payload("fake-1", swarm, inputs)
+
+
+def test_expires_at_prefers_scheduler_end_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    created = datetime(2026, 12, 23, 0, 0, tzinfo=UTC)
+    monkeypatch.setattr(SwarmStateManager, "get_creation_dt", classmethod(lambda cls, n: created))
+    swarm = _swarm(tmp_path)
+    end = datetime(2026, 12, 24, 9, 0, tzinfo=UTC)
+
+    payload = _payload(swarm, StatusInputs(None, None, [], [], scheduler_end_time=end))
+
+    assert payload["expires_at"] == "2026-12-24T09:00:00+00:00"
+
+
+def test_expires_at_falls_back_to_time_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    created = datetime(2026, 12, 23, 0, 0, tzinfo=UTC)
+    monkeypatch.setattr(SwarmStateManager, "get_creation_dt", classmethod(lambda cls, n: created))
+    swarm = _swarm(tmp_path)
+    swarm.cfg.backend.time_limit = "2:00:00"
+
+    payload = _payload(swarm, StatusInputs(None, None, [], []))
+
+    assert payload["expires_at"] == "2026-12-23T02:00:00+00:00"
+
+
+def test_expires_at_falls_back_to_shorter_lb_wall_time(tmp_path: Path, monkeypatch):
+    created = datetime(2026, 12, 23, 0, 0, tzinfo=UTC)
+    monkeypatch.setattr(SwarmStateManager, "get_creation_dt", classmethod(lambda cls, n: created))
+    swarm = _swarm(tmp_path)
+    swarm.cfg.backend.time_limit = "4-00:00:00"
+
+    payload = _payload(swarm, StatusInputs(None, None, [], []))
+
+    assert payload["expires_at"] == "2026-12-24T00:00:00+00:00"
+
+
+def test_expires_at_falls_back_to_time_limit_when_colocated(tmp_path: Path, monkeypatch):
+    created = datetime(2026, 12, 23, 0, 0, tzinfo=UTC)
+    monkeypatch.setattr(SwarmStateManager, "get_creation_dt", classmethod(lambda cls, n: created))
+    swarm = _swarm(tmp_path)
+    swarm.cfg.backend.time_limit = "4-00:00:00"
+    swarm.cfg.backend.endpoint.colocate = True
+
+    payload = _payload(swarm, StatusInputs(None, None, [], []))
+
+    assert payload["expires_at"] == "2026-12-27T00:00:00+00:00"
+
+
+@pytest.fixture
+def collect_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    swarm = _swarm(tmp_path)
+    monkeypatch.setattr(DomynLLMSwarm, "status", lambda self: None)
+    monkeypatch.setattr("domyn_swarm.runtime.status.read_swarm_summary", lambda *a, **k: None)
+    monkeypatch.setattr("domyn_swarm.runtime.status.read_replica_statuses", lambda *a, **k: [])
+    return swarm
+
+
+def _set_end_times(monkeypatch: pytest.MonkeyPatch, end_times: dict):
+    from domyn_swarm.backends.slurm.driver import SlurmDriver
+
+    monkeypatch.setattr(SlurmDriver, "get_job_end_time", lambda self, jobid: end_times[jobid])
+
+
+def test_collect_uses_earliest_end_time(collect_env, monkeypatch: pytest.MonkeyPatch):
+    swarm = collect_env
+    swarm.serving_handle.meta.update({"jobid": 1, "lb_jobid": 2})
+    early = datetime(2026, 12, 24, 9, 0, tzinfo=UTC)
+    late = datetime(2026, 12, 25, 9, 0, tzinfo=UTC)
+    _set_end_times(monkeypatch, {1: late, 2: early})
+
+    inputs = collect_status_inputs(swarm, "fake-1")
+
+    assert inputs.scheduler_end_time == early
+    assert inputs.errors == []
+
+
+def test_collect_end_time_is_none_when_one_job_unknown(collect_env, monkeypatch):
+    swarm = collect_env
+    swarm.serving_handle.meta.update({"jobid": 1, "lb_jobid": 2})
+    _set_end_times(monkeypatch, {1: datetime(2026, 12, 24, 9, 0, tzinfo=UTC), 2: None})
+
+    assert collect_status_inputs(swarm, "fake-1").scheduler_end_time is None
+
+
+def test_collect_records_end_time_failure(collect_env, monkeypatch):
+    from domyn_swarm.backends.slurm.driver import SlurmDriver
+
+    def _boom(self, jobid):
+        raise RuntimeError("squeue down")
+
+    monkeypatch.setattr(SlurmDriver, "get_job_end_time", _boom)
+
+    inputs = collect_status_inputs(collect_env, "fake-1")
+
+    assert inputs.scheduler_end_time is None
+    assert inputs.errors == ["scheduler_end_time: squeue down"]
+
+
+def test_collect_skips_end_time_for_non_slurm(collect_env, monkeypatch):
+    from domyn_swarm.backends.slurm.driver import SlurmDriver
+
+    def _boom(self, jobid):
+        raise AssertionError("must not be called")
+
+    monkeypatch.setattr(SlurmDriver, "get_job_end_time", _boom)
+    monkeypatch.setattr(DomynLLMSwarm, "platform", property(lambda self: "lepton"))
+
+    inputs = collect_status_inputs(collect_env, "fake-1")
+
+    assert inputs.scheduler_end_time is None
+    assert inputs.errors == []

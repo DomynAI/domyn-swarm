@@ -11,6 +11,7 @@ import logging
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from domyn_swarm.config.slurm import SlurmConfig
     from domyn_swarm.core.swarm import DomynLLMSwarm
     from domyn_swarm.platform.protocols import ServingStatus
     from domyn_swarm.runtime.status import ReplicaStatusRow, SwarmReplicaSummary
@@ -56,7 +57,33 @@ def collect_status_inputs(swarm: DomynLLMSwarm, name: str) -> StatusInputs:
         logger.debug(f"Could not read swarm replica rows: {e}")
         errors.append(f"replica_rows: {e}")
 
-    return StatusInputs(serving_status, replica_summary, replica_rows, errors)
+    scheduler_end_time = None
+    if swarm.platform == "slurm":
+        try:
+            scheduler_end_time = _slurm_end_time(swarm)
+        except Exception as e:
+            logger.debug(f"Could not read scheduler end time: {e}")
+            errors.append(f"scheduler_end_time: {e}")
+
+    return StatusInputs(serving_status, replica_summary, replica_rows, errors, scheduler_end_time)
+
+
+def _slurm_end_time(swarm: DomynLLMSwarm) -> datetime | None:
+    """Return the earlier end time of the swarm and load-balancer jobs.
+
+    Returns `None` when there are no jobs or any job's end time is unknown.
+    """
+    from domyn_swarm.backends.slurm.driver import SlurmDriver
+
+    meta = swarm.serving_handle.meta if swarm.serving_handle is not None else {}
+    jobids = [j for j in (meta.get("jobid"), meta.get("lb_jobid")) if j is not None]
+    if not jobids:
+        return None
+    driver = SlurmDriver(swarm.cfg)
+    end_times = [driver.get_job_end_time(int(j)) for j in jobids]
+    if any(t is None for t in end_times):
+        return None
+    return min(t for t in end_times if t is not None)
 
 
 def router_type(swarm) -> str | None:
@@ -119,6 +146,21 @@ def parse_slurm_time_limit(value: str) -> timedelta | None:
             return None
 
     return timedelta(days=days, hours=hours, minutes=minutes, seconds=seconds)
+
+
+def slurm_lifetime(backend: SlurmConfig) -> timedelta | None:
+    """Return the longest time a Slurm deployment of `backend` can serve.
+
+    The endpoint ends with the earlier of the replica job (`time_limit`) and
+    the load-balancer job (`endpoint.wall_time`). A colocated load balancer runs
+    inside the replica job, so only `time_limit` applies. Limits that do not
+    parse are ignored, and `None` means neither parses.
+    """
+    limits = [parse_slurm_time_limit(backend.time_limit)]
+    if not backend.endpoint.colocate:
+        limits.append(parse_slurm_time_limit(backend.endpoint.wall_time))
+    parsed = [limit for limit in limits if limit is not None]
+    return min(parsed) if parsed else None
 
 
 def build_status_payload(name: str, swarm: DomynLLMSwarm, inputs: StatusInputs) -> dict:
@@ -192,11 +234,12 @@ def build_status_payload(name: str, swarm: DomynLLMSwarm, inputs: StatusInputs) 
         )
         started_at_iso = started_at.isoformat()
 
-        if swarm.platform == "slurm":
-            time_limit = getattr(swarm.cfg.backend, "time_limit", None)
-            delta = parse_slurm_time_limit(time_limit) if time_limit else None
-            if delta is not None:
-                expires_at_iso = (started_at + delta).isoformat()
+        if inputs.scheduler_end_time is not None:
+            expires_at_iso = inputs.scheduler_end_time.isoformat()
+        elif swarm.cfg.backend is not None and swarm.cfg.backend.type == "slurm":
+            lifetime = slurm_lifetime(swarm.cfg.backend)
+            if lifetime is not None:
+                expires_at_iso = (started_at + lifetime).isoformat()
 
     slurm_jobs: list[dict] | None = None
     if swarm.platform == "slurm" and swarm.serving_handle is not None:
