@@ -5,6 +5,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 
 
 @dataclass(frozen=True)
@@ -116,3 +117,54 @@ class AmbiguousDeploymentError(DomynSwarmError):
         lines = [f"Deployments of '{base_name}' have more than one fingerprint; pass a fingerprint"]
         lines.extend(f"  {fp}: {', '.join(names)}" for fp, names in self.fingerprints.items())
         super().__init__("\n".join(lines))
+
+
+class ConfigMismatchError(DomynSwarmError):
+    """A live deployment of the base name serves a different configuration.
+
+    Attributes:
+        deployment: Name of the live deployment that differs.
+        diff: Serving fields that differ, one line each.
+    """
+
+    def __init__(self, deployment: str, diff: list[str]):
+        self.deployment = deployment
+        self.diff = list(diff)
+        lines = [f"Live deployment '{deployment}' serves a different configuration:"]
+        lines.extend(f"  {line}" for line in self.diff)
+        super().__init__("\n".join(lines))
+
+
+class MinTtlTooLongError(DomynSwarmError):
+    """The requested minimum lifetime exceeds the Slurm lifetime of a deployment.
+
+    The lifetime is the shorter of the replica job's `time_limit` and the
+    load-balancer job's `endpoint.wall_time`.
+
+    Attributes:
+        min_ttl: Requested minimum remaining lifetime.
+        lifetime: Parsed Slurm lifetime of the configuration.
+        time_limit: Configured `time_limit` of the replica job.
+        wall_time: Configured `endpoint.wall_time` of the load-balancer job, or
+            `None` when the load balancer runs inside the replica job.
+    """
+
+    def __init__(
+        self,
+        min_ttl: timedelta,
+        lifetime: timedelta,
+        *,
+        time_limit: str,
+        wall_time: str | None = None,
+    ):
+        self.min_ttl = min_ttl
+        self.lifetime = lifetime
+        self.time_limit = time_limit
+        self.wall_time = wall_time
+        limits = f"time_limit {time_limit}"
+        if wall_time is not None:
+            limits += f", endpoint wall_time {wall_time}"
+        super().__init__(
+            f"min_ttl {min_ttl} exceeds the Slurm lifetime {lifetime} ({limits}); "
+            "no deployment can qualify"
+        )

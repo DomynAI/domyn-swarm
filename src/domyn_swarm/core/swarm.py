@@ -47,6 +47,7 @@ from domyn_swarm.platform.protocols import (
 from ..core.state.state_manager import SwarmStateManager
 
 if TYPE_CHECKING:
+    from domyn_swarm.core.resolve import EnsureResult
     from domyn_swarm.jobs import SwarmJob
 
 logger = setup_logger(__name__, level=logging.INFO)
@@ -439,6 +440,59 @@ class DomynLLMSwarm(BaseModel):
         if swarm is None:
             raise DomynSwarmError(f"No loaded swarm for selected deployment '{chosen['name']}'")
         return swarm, chosen
+
+    @classmethod
+    def ensure(
+        cls,
+        cfg: DomynLLMSwarmConfig,
+        *,
+        min_ttl: timedelta | None = None,
+        preflight: bool = True,
+        lock_timeout_s: float = 300.0,
+    ) -> EnsureResult:
+        """Return a ready deployment of `cfg`, reusing a live one when it qualifies.
+
+        Live deployments of `cfg.name` are those in phase running, pending or
+        initializing whose expiry has not passed. A ready one with the same
+        fingerprint that expires no earlier than `min_ttl` from now is returned
+        as is. Otherwise a starting one with the same fingerprint that will
+        live long enough is awaited and returned as reused. Starting means
+        pending, initializing, or running but not ready with no failed
+        replicas; a pending Slurm job counts as expiring at `now` plus its
+        Slurm lifetime. A running deployment with a failed replica is never
+        awaited. If none qualifies, a new deployment is submitted and awaited,
+        with cleanup if it fails to start. Older deployments are never torn
+        down.
+
+        Lookup and submission run under the deployment lock of `cfg.name`; the
+        wait for readiness runs after the lock is released. If waiting on
+        another process's deployment fails, the lookup runs once more.
+
+        Args:
+            cfg: Configuration to serve.
+            min_ttl: Minimum remaining lifetime required of the deployment.
+            preflight: Check the configuration's paths before submitting.
+            lock_timeout_s: Seconds to wait for the deployment lock.
+
+        Returns:
+            The ready swarm and whether it existed before this call.
+
+        Raises:
+            ConfigMismatchError: If a live deployment of `cfg.name` has a
+                different serving configuration.
+            MinTtlTooLongError: If `min_ttl` exceeds the Slurm lifetime, the
+                shorter of `time_limit` and the load-balancer `wall_time`.
+                Raised before any lookup.
+            LockTimeoutError: If the deployment lock stays held past
+                `lock_timeout_s`.
+            SwarmReplicaFailure: If a replica fails while waiting for
+                readiness. Other startup errors propagate as well.
+        """
+        from domyn_swarm.core.resolve import ensure_deployment
+
+        return ensure_deployment(
+            cfg, min_ttl=min_ttl, preflight=preflight, lock_timeout_s=lock_timeout_s
+        )
 
     @classmethod
     def from_record(
