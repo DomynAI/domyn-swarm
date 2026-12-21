@@ -7,11 +7,16 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 import contextlib
+from enum import IntEnum
 
 import typer
 
-#: Exit status used for a config that cannot be deployed as written.
-CONFIG_ERROR_EXIT_CODE = 2
+
+class ExitCode(IntEnum):
+    """Process exit statuses of the deployment commands."""
+
+    CONFIG_ERROR = 2
+    NO_MATCH = 3
 
 
 @contextlib.contextmanager
@@ -28,7 +33,7 @@ def exit_on_config_path_error(*, source: str | None = None) -> Iterator[None]:
         None.
 
     Raises:
-        typer.Exit: With :data:`CONFIG_ERROR_EXIT_CODE` when a path is unusable.
+        typer.Exit: With :attr:`ExitCode.CONFIG_ERROR` when a path is unusable.
     """
     from domyn_swarm.exceptions import SwarmConfigPathError
 
@@ -36,4 +41,4 @@ def exit_on_config_path_error(*, source: str | None = None) -> Iterator[None]:
         yield
     except SwarmConfigPathError as exc:
         typer.echo(exc.report(source=source), err=True)
-        raise typer.Exit(code=CONFIG_ERROR_EXIT_CODE) from exc
+        raise typer.Exit(code=ExitCode.CONFIG_ERROR) from exc

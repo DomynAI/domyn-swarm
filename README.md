@@ -172,6 +172,9 @@ $ domyn-swarm down -y $SWARM
 ✅ Swarm nemotron-3-super-120b-01m1bq26m7 shutdown request sent.
 ```
 
+To find a live swarm by its base name, run `domyn-swarm status --base <name>`.
+To require a minimum remaining lifetime, add `--min-ttl 72h`. See [Swarm state](docs/guides/swarm-state.md#finding-a-swarm-by-base-name).
+
 The [Quickstart](https://domynswarm.domyn.com/latest/getting-started/quickstart.html) covers the same
 run step by step.
 

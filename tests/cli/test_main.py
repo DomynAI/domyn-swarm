@@ -1,7 +1,9 @@
 # SPDX-FileCopyrightText: 2025-2026 Domyn
 # SPDX-License-Identifier: Apache-2.0
 
+from datetime import timedelta
 import importlib
+import json
 import sys
 from types import SimpleNamespace
 
@@ -11,7 +13,11 @@ from typer.testing import CliRunner
 
 import domyn_swarm.cli.main as main
 from domyn_swarm.cli.main import app
-from domyn_swarm.exceptions import JobNotFoundError
+from domyn_swarm.exceptions import (
+    AmbiguousDeploymentError,
+    JobNotFoundError,
+    NoQualifyingDeploymentError,
+)
 
 CLI_MODPATH = "domyn_swarm.cli.main"
 
@@ -443,3 +449,119 @@ def test_down_fallback_to_last_swarm_missing_exits_1(mocker, disable_autoupgrade
 
     assert result.exit_code == 1
     assert "No swarms found to shut down." in result.output
+
+
+def _patch_resolve(monkeypatch, *, result=None, error=None):
+    from domyn_swarm.core.swarm import DomynLLMSwarm
+
+    calls = []
+
+    def fake_resolve(base_name, *, min_ttl=None, fingerprint=None):
+        calls.append((base_name, min_ttl, fingerprint))
+        if error is not None:
+            raise error
+        return result
+
+    monkeypatch.setattr(DomynLLMSwarm, "resolve", staticmethod(fake_resolve))
+    return calls
+
+
+def test_status_base_json_prints_resolved_payload(monkeypatch):
+    payload = {"name": "judge-01aaaaaaaa", "base_name": "judge", "fingerprint": "v1:x"}
+    calls = _patch_resolve(monkeypatch, result=(SimpleNamespace(name="judge-01aaaaaaaa"), payload))
+
+    result = runner.invoke(app, ["status", "--base", "judge", "-o", "json"])
+
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == payload
+    assert calls == [("judge", None, None)]
+
+
+def test_status_base_passes_min_ttl_and_fingerprint(monkeypatch):
+    calls = _patch_resolve(monkeypatch, result=(SimpleNamespace(name="j"), {"name": "j"}))
+
+    result = runner.invoke(
+        app,
+        ["status", "--base", "judge", "--min-ttl", "72h", "--fingerprint", "v1:x", "-o", "json"],
+    )
+
+    assert result.exit_code == 0
+    assert calls == [("judge", timedelta(hours=72), "v1:x")]
+
+
+def test_status_base_table_renders_resolved_deployment(monkeypatch):
+    import domyn_swarm.cli.tui as tui
+    import domyn_swarm.core.status_report as report
+
+    swarm = SimpleNamespace(name="judge-01aaaaaaaa", platform="slurm", endpoint="http://x")
+    _patch_resolve(monkeypatch, result=(swarm, {"name": "judge-01aaaaaaaa"}))
+    inputs = SimpleNamespace(serving_status=None, replica_summary=None, replica_rows=[])
+    seen = {}
+    monkeypatch.setattr(
+        report, "collect_status_inputs", lambda s, n: seen.update(inputs=(s, n)) or inputs
+    )
+    monkeypatch.setattr(report, "router_type", lambda s: "nginx")
+    monkeypatch.setattr(tui, "render_status", lambda head, **kw: seen.update(head=head))
+
+    result = runner.invoke(app, ["status", "--base", "judge"])
+
+    assert result.exit_code == 0
+    assert seen["inputs"] == (swarm, "judge-01aaaaaaaa")
+    assert seen["head"][0] == "judge-01aaaaaaaa"
+
+
+def test_status_base_no_qualifying_deployment_exits_3(monkeypatch):
+    err = NoQualifyingDeploymentError(
+        "judge", {"judge-01a": "not ready", "judge-01b": "expires too soon"}
+    )
+    _patch_resolve(monkeypatch, error=err)
+
+    result = runner.invoke(app, ["status", "--base", "judge"])
+
+    assert result.exit_code == 3
+    assert "judge-01a: not ready" in result.stderr
+    assert "judge-01b: expires too soon" in result.stderr
+
+
+def test_status_base_ambiguous_exits_3_and_lists_fingerprints(monkeypatch):
+    err = AmbiguousDeploymentError(
+        "judge", {"v1:a": ["judge-01a"], "v1:b": ["judge-01b", "judge-01c"]}
+    )
+    _patch_resolve(monkeypatch, error=err)
+
+    result = runner.invoke(app, ["status", "--base", "judge"])
+
+    assert result.exit_code == 3
+    assert "v1:a: judge-01a" in result.stderr
+    assert "v1:b: judge-01b, judge-01c" in result.stderr
+
+
+@pytest.mark.parametrize("option", [["--min-ttl", "1h"], ["--fingerprint", "v1:x"]])
+def test_status_filters_require_base(option):
+    result = runner.invoke(app, ["status", "judge-01aaaaaaaa", *option])
+
+    assert result.exit_code == 2
+
+
+def test_status_base_rejects_invalid_min_ttl(monkeypatch):
+    _patch_resolve(monkeypatch, result=(SimpleNamespace(name="j"), {}))
+
+    result = runner.invoke(app, ["status", "--base", "judge", "--min-ttl", "72"])
+
+    assert result.exit_code == 2
+
+
+def test_parse_duration_sums_groups():
+    assert main._parse_duration("1d12h") == timedelta(days=1, hours=12)
+    assert main._parse_duration("30m") == timedelta(minutes=30)
+    assert main._parse_duration("90s") == timedelta(seconds=90)
+
+
+@pytest.mark.parametrize(
+    "value", ["72", "h", "-1h", "", "1h x", "1x", "\u0663h", "\uff11h", "999999999999d"]
+)
+def test_parse_duration_rejects_invalid(value):
+    import typer
+
+    with pytest.raises(typer.BadParameter):
+        main._parse_duration(value)
