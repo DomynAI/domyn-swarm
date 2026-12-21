@@ -102,6 +102,12 @@ class _LazyDomynLLMSwarm:
 
         return DomynLLMSwarm.resolve(*args, **kwargs)
 
+    def ensure(self, *args, **kwargs):
+        """Reuse a live deployment or deploy a new one."""
+        from ..core.swarm import DomynLLMSwarm
+
+        return DomynLLMSwarm.ensure(*args, **kwargs)
+
 
 class _LazySwarmStateManager:
     """Proxy for state-manager class methods used by the root CLI commands."""
@@ -234,6 +240,24 @@ def launch_up(
             ),
         ),
     ] = False,
+    reuse: Annotated[
+        bool,
+        typer.Option(
+            "--reuse",
+            help=(
+                "Return a live deployment of the configuration name if one qualifies. "
+                "If none qualifies, deploy a new one. Fails if a live deployment "
+                "has a different fingerprint."
+            ),
+        ),
+    ] = False,
+    min_ttl: Annotated[
+        str | None,
+        typer.Option(
+            "--min-ttl",
+            help="With --reuse, require this much remaining lifetime, for example 72h or 1d12h.",
+        ),
+    ] = None,
     output: Annotated[
         str,
         typer.Option(
@@ -252,15 +276,24 @@ def launch_up(
     fmt = output.lower()
     if fmt not in {"text", "json"}:
         raise typer.BadParameter("--output must be 'text' or 'json'")
+    if min_ttl is not None and not reuse:
+        raise typer.BadParameter("--min-ttl needs --reuse")
+    ttl = _parse_duration(min_ttl) if min_ttl is not None else None
+
+    def run(stdout: TextIO, *, as_json: bool) -> None:
+        if reuse:
+            _launch_up_reuse(config, replicas, skip_preflight, ttl, as_json=as_json, stdout=stdout)
+        else:
+            _launch_up(config, replicas, skip_preflight, as_json=as_json, stdout=stdout)
 
     if fmt != "json":
-        _launch_up(config, replicas, skip_preflight, as_json=False, stdout=sys.stdout)
+        run(sys.stdout, as_json=False)
         return
 
     stdout = sys.stdout
     # Rich consoles, log handlers and typer.echo resolve sys.stdout at write time.
     with contextlib.redirect_stdout(sys.stderr):
-        _launch_up(config, replicas, skip_preflight, as_json=True, stdout=stdout)
+        run(stdout, as_json=True)
 
 
 def _emit_up_json(swarm: DomynLLMSwarmType, *, reused: bool, stdout: TextIO) -> None:
@@ -329,6 +362,63 @@ def _launch_up(
         # Resources were already released by DomynLLMSwarm on startup failure.
         logger.error(f"Swarm replica failure detected: {srf}")
         raise typer.Exit(code=1) from srf
+
+
+def _launch_up_reuse(
+    config: typer.FileText,
+    replicas: int | None,
+    skip_preflight: bool,
+    min_ttl: timedelta | None,
+    *,
+    as_json: bool,
+    stdout: TextIO,
+) -> None:
+    from domyn_swarm.backends.slurm.readiness import SwarmReplicaFailure
+    from domyn_swarm.cli.errors import ExitCode
+    from domyn_swarm.core.state.lock import LockTimeoutError
+    from domyn_swarm.exceptions import (
+        ConfigMismatchError,
+        MinTtlTooLongError,
+        SwarmConfigPathError,
+    )
+
+    cfg = _load_swarm_config(config, replicas=replicas)
+    source = getattr(config, "name", None)
+
+    try:
+        result = DomynLLMSwarm.ensure(cfg, min_ttl=min_ttl, preflight=not skip_preflight)
+    except SwarmConfigPathError as err:
+        typer.echo(err.report(source=source), err=True)
+        raise typer.Exit(code=ExitCode.CONFIG_ERROR) from err
+    except ConfigMismatchError as err:
+        typer.echo(str(err), err=True)
+        typer.echo(
+            f"Change `name` in the config or run `domyn-swarm down {err.deployment}`.", err=True
+        )
+        raise typer.Exit(code=ExitCode.CONFIG_ERROR) from err
+    except MinTtlTooLongError as err:
+        typer.echo(str(err), err=True)
+        raise typer.Exit(code=ExitCode.CONFIG_ERROR) from err
+    except LockTimeoutError as err:
+        typer.echo(str(err), err=True)
+        raise typer.Exit(code=ExitCode.DEPLOY_FAILED) from err
+    except SwarmReplicaFailure as err:
+        logger.error(f"Swarm replica failure detected: {err}")
+        raise typer.Exit(code=ExitCode.DEPLOY_FAILED) from err
+    except KeyboardInterrupt as ki:
+        typer.echo(
+            "Interrupted. If this command submitted a deployment, the log above names it. "
+            "Stop it with `domyn-swarm down <name>`.",
+            err=True,
+        )
+        raise typer.Abort() from ki
+
+    swarm = result.swarm
+    logger.info(f"{'Reused' if result.reused else 'Deployed'} swarm {swarm.name}")
+    if as_json:
+        _emit_up_json(swarm, reused=result.reused, stdout=stdout)
+    elif not sys.stdout.isatty():
+        typer.echo(swarm.name)
 
 
 def _parse_duration(value: str) -> timedelta:

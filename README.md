@@ -178,6 +178,15 @@ To require a minimum remaining lifetime, add `--min-ttl 72h`. See [Swarm state](
 The [Quickstart](https://domynswarm.domyn.com/latest/getting-started/quickstart.html) covers the same
 run step by step.
 
+### Share one swarm across runs
+
+```bash
+domyn-swarm up -c judge.yaml --reuse --min-ttl 72h -o json   # login node: reuse a swarm or deploy one
+domyn-swarm status --base judge --min-ttl 6h -o json         # chained job: find the endpoint
+```
+
+See [Sharing a long-lived swarm](docs/guides/shared-swarms.md).
+
 ---
 
 ## Write your own job

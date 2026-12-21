@@ -18,6 +18,7 @@ Each guide covers one task. Read the guide that matches your task.
 ## Operating
 
 - [Managing swarm state](swarm-state.md): The state database, `db` commands, and swarm inspection
+- [Sharing a long-lived swarm](shared-swarms.md): One swarm for many runs, with `up --reuse` and `status --base`
 - [Monitoring and troubleshooting](monitoring.md): Status output and unhealthy replicas
 - [Metrics and dashboards](metrics.md): Prometheus, GPU exporters, and `domyn-swarm monitor`
 - [Swarm pools](swarm-pools.md): Current limitations of the incomplete pool feature
@@ -43,6 +44,7 @@ sharding-concurrency
 data-backends
 swarm-pools
 swarm-state
+shared-swarms
 monitoring
 metrics
 implementing-a-backend
