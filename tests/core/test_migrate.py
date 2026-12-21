@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import importlib
+import json
+import sqlite3
 
 import pytest
 
@@ -130,3 +132,29 @@ def test_current_rev_fast_reads_sqlite(migrate_mod, tmp_path):
     con.commit()
     con.close()
     assert migrate_mod.current_rev_fast(str(db_path)) == "deadbeef"
+
+
+def test_base_name_migration_backfills_from_cfg(tmp_path, migrate_mod):
+    from alembic import command
+
+    db = tmp_path / "swarm.db"
+    command.upgrade(migrate_mod.alembic_config_for(str(db)), "424c918692e9")
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "INSERT INTO swarm (deployment_name, swarm, cfg, serving_handle) VALUES (?, ?, ?, ?)",
+            ("judge-01aaaaaaaa", "{}", json.dumps({"name": "judge"}), "{}"),
+        )
+    migrate_mod.upgrade_head(str(db))
+    with sqlite3.connect(db) as conn:
+        assert conn.execute("SELECT base_name FROM swarm").fetchone() == ("judge",)
+
+
+def test_base_name_migration_downgrade_drops_column(tmp_path, migrate_mod):
+    from alembic import command
+
+    db = tmp_path / "swarm.db"
+    migrate_mod.upgrade_head(str(db))
+    command.downgrade(migrate_mod.alembic_config_for(str(db)), "424c918692e9")
+    with sqlite3.connect(db) as conn:
+        columns = [row[1] for row in conn.execute("PRAGMA table_info(swarm)")]
+    assert "base_name" not in columns

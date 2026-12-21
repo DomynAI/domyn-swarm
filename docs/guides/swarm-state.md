@@ -12,7 +12,9 @@ to `~/.domyn_swarm/swarm.db`. Set `DOMYN_SWARM_HOME` to move it. See
 
 Each record holds the deployment name and the configuration that created the
 swarm. It also holds platform identifiers, node assignments, and the endpoint
-URL. `up` creates or updates the record. `down` and `db prune` remove records.
+URL. The record stores the `name` of the configuration as its base name.
+`down --config` matches this base name exactly. `up` creates or updates the
+record. `down` and `db prune` remove records.
 
 This is separate from `watchdog.db`, which is per swarm and holds replica health.
 See [Watchdog and collector](../concepts/watchdog-collector.md).

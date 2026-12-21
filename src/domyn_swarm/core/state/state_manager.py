@@ -18,11 +18,6 @@ from .models import JobRecord, SwarmRecord
 logger = setup_logger(__name__)
 
 
-def _escape_like(s: str) -> str:
-    # Escape %, _ and \ for SQLite LIKE ... ESCAPE '\'
-    return s.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
-
-
 def _job_status_value(status: JobStatus | str) -> str:
     """Normalize persisted job status to its string value.
 
@@ -67,6 +62,7 @@ class SwarmStateManager:
             swarm=swarm_payload,
             cfg=cfg_payload,
             serving_handle=handle_payload,
+            base_name=cfg_payload.get("name"),
         )
         with session_factory() as s:
             s.merge(rec)
@@ -136,6 +132,7 @@ class SwarmStateManager:
                 "cfg": r.cfg,
                 "serving_handle": r.serving_handle,
                 "creation_dt": r.creation_dt.isoformat(),
+                "base_name": r.base_name,
                 # Optional: convenience fan-out of commonly used fields:
                 "endpoint": (r.swarm or {}).get("endpoint", ""),
                 "platform": (r.cfg or {}).get("backend", {}).get("type", ""),
@@ -168,12 +165,11 @@ class SwarmStateManager:
 
     @classmethod
     def list_by_base_name(cls, base_name: str) -> list[str]:
-        pattern = f"{_escape_like(base_name)}-%"
         session_factory = make_session_factory(cls._get_db_path())
         with session_factory() as s:
             rows = (
                 s.query(SwarmRecord)
-                .filter(SwarmRecord.deployment_name.like(pattern, escape="\\"))
+                .filter(SwarmRecord.base_name == base_name)
                 .order_by(SwarmRecord.creation_dt.desc())
                 .all()
             )

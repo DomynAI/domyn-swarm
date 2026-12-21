@@ -153,6 +153,20 @@ class TestSwarmStateManager:
     # Basic path / save / load behaviour
     # --------------------------------------------------------------------- #
 
+    def test_list_by_base_name_excludes_names_with_same_prefix(self, db_path):
+        for dep, base in [("judge-01aaaaaaaa", "judge"), ("judge-v2-01bbbbbbbb", "judge-v2")]:
+            SwarmStateManager.save(
+                dep, {"name": dep}, {"name": base}, {"id": 1, "url": "u", "meta": {}}
+            )
+        assert SwarmStateManager.list_by_base_name("judge") == ["judge-01aaaaaaaa"]
+        assert SwarmStateManager.list_by_base_name("judge-v2") == ["judge-v2-01bbbbbbbb"]
+
+    def test_save_stores_unslugified_base_name(self, db_path):
+        SwarmStateManager.save(
+            "my-judge-01cccccccc", {}, {"name": "my judge"}, {"id": 1, "url": "u", "meta": {}}
+        )
+        assert SwarmStateManager.list_by_base_name("my judge") == ["my-judge-01cccccccc"]
+
     def test_get_db_path(self) -> None:
         """The DB name must be correct."""
         db_path = SwarmStateManager._get_db_path()
@@ -329,18 +343,13 @@ class TestSwarmStateManager:
         swarm._persist("only-swarm")
         assert SwarmStateManager.get_last_swarm_name() == "only-swarm"
 
-    def test_list_by_base_name_filters_by_prefix(self, swarm: DomynLLMSwarm) -> None:
-        """list_by_base_name returns deployment_names matching '<base>-*'."""
-        # Use the same swarm instance but save under different deployment names
-        swarm._persist("foo-abc")
-        swarm._persist("foo-def")
-        swarm._persist("bar-123")
+    def test_list_by_base_name_matches_configured_name(self, swarm: DomynLLMSwarm) -> None:
+        for name, deployment in [("foo", "foo-abc"), ("foo", "foo-def"), ("bar", "bar-123")]:
+            swarm.cfg.name = name
+            swarm._persist(deployment)
 
-        matches = SwarmStateManager.list_by_base_name("foo")
-        assert set(matches) == {"foo-abc", "foo-def"}
-
-        matches_bar = SwarmStateManager.list_by_base_name("bar")
-        assert matches_bar == ["bar-123"]
+        assert set(SwarmStateManager.list_by_base_name("foo")) == {"foo-abc", "foo-def"}
+        assert SwarmStateManager.list_by_base_name("bar") == ["bar-123"]
 
     def test_jobs_crud(self, swarm: DomynLLMSwarm) -> None:
         swarm._persist("swarm-1")
