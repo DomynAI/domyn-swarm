@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import contextlib
 import dataclasses
+from datetime import UTC, datetime, timedelta
 import logging
 import os
 from pathlib import Path
@@ -29,6 +30,7 @@ from domyn_swarm.config.swarm import DomynLLMSwarmConfig
 from domyn_swarm.core.job_run import JobRunSpec
 from domyn_swarm.deploy.deployment import Deployment
 from domyn_swarm.deploy.plans import build_plan
+from domyn_swarm.exceptions import DomynSwarmError
 from domyn_swarm.helpers.io import to_path
 from domyn_swarm.helpers.logger import setup_logger
 from domyn_swarm.platform.protocols import (
@@ -374,6 +376,49 @@ class DomynLLMSwarm(BaseModel):
             DomynLLMSwarm: Loaded swarm.
         """
         return cls.from_record(*SwarmStateManager.load_record(deployment_name))
+
+    @classmethod
+    def resolve(
+        cls,
+        base_name: str,
+        *,
+        min_ttl: timedelta | None = None,
+        fingerprint: str | None = None,
+    ) -> tuple[DomynLLMSwarm, dict]:
+        """Find the live deployment of a base name to reuse.
+
+        Never submits a job. A deployment qualifies when it is ready, matches
+        `fingerprint` (if given) and expires no earlier than `min_ttl` from now.
+        The latest expiry wins; no time limit counts as the latest.
+
+        Args:
+            base_name: Base name shared by the deployments to search.
+            min_ttl: Minimum remaining lifetime required.
+            fingerprint: Required serving fingerprint.
+
+        Returns:
+            The swarm and its status payload.
+
+        Raises:
+            NoQualifyingDeploymentError: If no deployment qualifies.
+            AmbiguousDeploymentError: If qualifying deployments have more than
+                one fingerprint and `fingerprint` is not given.
+        """
+        from domyn_swarm.core.resolve import live_payloads, select_deployment
+
+        candidates = live_payloads(base_name)
+        chosen = select_deployment(
+            [payload for _, payload in candidates],
+            base_name=base_name,
+            now=datetime.now(UTC),
+            min_ttl=min_ttl,
+            fingerprint=fingerprint,
+        )
+        swarms = {payload["name"]: swarm for swarm, payload in candidates}
+        swarm = swarms.get(chosen["name"])
+        if swarm is None:
+            raise DomynSwarmError(f"No loaded swarm for selected deployment '{chosen['name']}'")
+        return swarm, chosen
 
     @classmethod
     def from_record(
