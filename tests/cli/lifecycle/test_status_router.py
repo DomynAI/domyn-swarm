@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 from rich.console import Console
 
-from domyn_swarm.cli.main import _build_status_json
 from domyn_swarm.cli.tui.status import render_swarm_status
 from domyn_swarm.config.router import VllmRouter
 from domyn_swarm.config.slurm import SlurmConfig, SlurmEndpointConfig
@@ -17,6 +16,7 @@ from domyn_swarm.config.swarm import DomynLLMSwarmConfig
 from domyn_swarm.core.state.db import DB_NAME, make_session_factory
 from domyn_swarm.core.state.models import JobRecord, SwarmRecord
 from domyn_swarm.core.state.state_manager import SwarmStateManager
+from domyn_swarm.core.status_report import StatusInputs, build_status_payload
 from domyn_swarm.core.swarm import DomynLLMSwarm
 from domyn_swarm.platform.protocols import ServingHandle, ServingPhase, ServingStatus
 
@@ -81,13 +81,10 @@ def _swarm(tmp_path: Path, **endpoint_overrides) -> DomynLLMSwarm:
 
 
 def _status_json(swarm: DomynLLMSwarm) -> dict:
-    return _build_status_json(
-        name="swarm",
-        swarm=swarm,
-        serving_status=ServingStatus(phase=ServingPhase.RUNNING, url="http://lb:9003"),
-        replica_summary=None,
-        replica_rows=[],
-        errors=[],
+    return build_status_payload(
+        "swarm",
+        swarm,
+        StatusInputs(ServingStatus(phase=ServingPhase.RUNNING, url="http://lb:9003"), None, [], []),
     )
 
 
