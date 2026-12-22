@@ -101,6 +101,47 @@ includes the resolved configuration that created the swarm. Use `-o yaml` or
 For live health rather than recorded state, use `domyn-swarm status`. See
 [Monitoring and troubleshooting](monitoring.md).
 
+## Finding a swarm by base name
+
+Each `up` creates a deployment named `<base-name>-<id>`. To find the live
+deployment of a base name without its full name, use `--base`:
+
+```bash
+domyn-swarm status --base judge
+domyn-swarm status --base judge -o json
+domyn-swarm status --base judge --min-ttl 72h --fingerprint v1:3f9a...
+```
+
+The command never submits a job. A deployment qualifies when it is ready,
+matches `--fingerprint` (if you set it), and has at least `--min-ttl` of
+lifetime left. `--min-ttl` and `--fingerprint` need `--base`.
+
+Write a duration as one or more groups of a number and a unit. The units are
+`s`, `m`, `h` and `d`. For example: `30m`, `72h` and `1d12h`.
+
+If several deployments qualify, the command picks the one that expires last.
+A deployment with no time limit counts as the latest.
+
+The fingerprint identifies the serving configuration of a deployment. Two
+deployments with the same fingerprint serve the same model with the same
+settings. If the qualifying deployments have more than one fingerprint, the
+command does not choose. It lists each fingerprint with its deployments and
+exits. To choose one, pass `--fingerprint`.
+
+With `-o json`, the output is the status payload of the chosen deployment.
+It includes these fields:
+
+- `base_name`: the base name of the deployment.
+- `fingerprint`: the serving fingerprint.
+- `expires_at`: the expiry time, or `null` if there is no time limit.
+
+The exit codes are:
+
+- `0`: a deployment qualifies.
+- `2`: an option is invalid, for example `--min-ttl` without `--base`.
+- `3`: no deployment qualifies, or the choice is ambiguous. The command prints
+  the reasons to stderr.
+
 ## Job records
 
 The database also tracks jobs. This record supports detached submission:

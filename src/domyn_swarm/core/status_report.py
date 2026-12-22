@@ -170,6 +170,7 @@ def build_status_payload(name: str, swarm: DomynLLMSwarm, inputs: StatusInputs) 
     """
     from datetime import UTC
 
+    from domyn_swarm.core.fingerprint import config_fingerprint
     from domyn_swarm.core.state.state_manager import SwarmStateManager
     from domyn_swarm.platform.protocols import ServingPhase
 
@@ -261,6 +262,8 @@ def build_status_payload(name: str, swarm: DomynLLMSwarm, inputs: StatusInputs) 
     payload: dict = {
         "schema_version": 1,
         "name": name,
+        "base_name": swarm.cfg.name,
+        "fingerprint": config_fingerprint(swarm.cfg),
         "backend": swarm.platform,
         "phase": phase,
         "state": phase,

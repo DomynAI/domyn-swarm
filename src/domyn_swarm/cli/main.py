@@ -3,15 +3,20 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 import importlib
 import logging
+import re
 import sys
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from typer.core import TyperGroup
 
 from .monitor import monitor as _monitor_cmd
+
+if TYPE_CHECKING:
+    from ..core.swarm import DomynLLMSwarm as DomynLLMSwarmType
 
 # Sub-apps that pull in heavy dependencies (pandas, openai, leptonai, alembic).
 # Imported on first use so light root commands stay fast. Maps command name ->
@@ -88,6 +93,12 @@ class _LazyDomynLLMSwarm:
         from ..core.swarm import DomynLLMSwarm
 
         return DomynLLMSwarm.from_state(*args, **kwargs)
+
+    def resolve(self, *args, **kwargs):
+        """Find the live deployment of a base name."""
+        from ..core.swarm import DomynLLMSwarm
+
+        return DomynLLMSwarm.resolve(*args, **kwargs)
 
 
 class _LazySwarmStateManager:
@@ -266,6 +277,40 @@ def launch_up(
         raise typer.Exit(code=1) from srf
 
 
+def _parse_duration(value: str) -> timedelta:
+    """Parse a duration such as `72h`, `30m` or `1d12h`.
+
+    Raises:
+        typer.BadParameter: If the value is not one or more `<int><unit>` groups
+            with ASCII digits and units `s`, `m`, `h` or `d`, or if it is too
+            large for a `timedelta`.
+    """
+    units = {"s": "seconds", "m": "minutes", "h": "hours", "d": "days"}
+    groups = re.findall(r"([0-9]+)([smhd])", value)
+    if not groups or "".join(f"{n}{u}" for n, u in groups) != value:
+        raise typer.BadParameter(
+            f"Invalid duration '{value}'. Use groups like 72h, 30m or 1d12h (units s, m, h, d)."
+        )
+    try:
+        return timedelta(**{units[u]: int(n) for n, u in groups})
+    except OverflowError as err:
+        raise typer.BadParameter(f"Duration '{value}' is too large.") from err
+
+
+def _resolve_base(
+    base_name: str, min_ttl: str | None, fingerprint: str | None
+) -> tuple[DomynLLMSwarmType, dict]:
+    from ..exceptions import AmbiguousDeploymentError, NoQualifyingDeploymentError
+    from .errors import ExitCode
+
+    ttl = _parse_duration(min_ttl) if min_ttl is not None else None
+    try:
+        return DomynLLMSwarm.resolve(base_name, min_ttl=ttl, fingerprint=fingerprint)
+    except (NoQualifyingDeploymentError, AmbiguousDeploymentError) as err:
+        typer.echo(str(err), err=True)
+        raise typer.Exit(code=ExitCode.NO_MATCH) from err
+
+
 @app.command(
     "status",
     short_help="Check the status of the swarm allocation given its state file",
@@ -275,7 +320,8 @@ def check_status(
         str,
         typer.Argument(
             ...,
-            help="Name of the swarm allocation to check status for. ",
+            help="Name of the swarm allocation to check status for. "
+            "With --base, the base name to look up.",
         ),
     ],
     output: Annotated[
@@ -287,12 +333,36 @@ def check_status(
             case_sensitive=False,
         ),
     ] = "table",
+    base: Annotated[
+        bool,
+        typer.Option(
+            "--base",
+            help="Treat NAME as a base name. Pick the ready deployment that expires last. "
+            "Exit with code 3 if none qualifies or the choice is ambiguous.",
+        ),
+    ] = False,
+    min_ttl: Annotated[
+        str | None,
+        typer.Option(
+            "--min-ttl",
+            help="With --base, require at least this much remaining lifetime, "
+            "for example 72h, 30m or 1d12h.",
+        ),
+    ] = None,
+    fingerprint: Annotated[
+        str | None,
+        typer.Option(
+            "--fingerprint",
+            help="With --base, require this serving fingerprint. Status -o json shows it.",
+        ),
+    ] = None,
 ) -> None:
     """
     Check the status of the swarm allocation.
 
     This command will read the DB and print the status of the swarm allocation.
     If a name is provided, it will check the status of that specific allocation.
+    With --base, it looks up the live deployment of a base name instead.
     """
     from domyn_swarm.core.status_report import (
         build_status_payload,
@@ -303,18 +373,26 @@ def check_status(
     fmt = output.lower()
     if fmt not in {"table", "json"}:
         raise typer.BadParameter("--output must be 'table' or 'json'")
+    if not base and (min_ttl is not None or fingerprint is not None):
+        raise typer.BadParameter("--min-ttl and --fingerprint require --base")
 
-    swarm = DomynLLMSwarm.from_state(deployment_name=name)
-    if swarm.serving_handle is None:
-        raise ValueError("Swarm does not have a serving handle.")
+    payload: dict | None = None
+    if base:
+        swarm, payload = _resolve_base(name, min_ttl, fingerprint)
+        name = swarm.name
+    else:
+        swarm = DomynLLMSwarm.from_state(deployment_name=name)
+        if swarm.serving_handle is None:
+            raise ValueError("Swarm does not have a serving handle.")
+
+    if fmt == "json" and payload is not None:
+        _echo_json(payload)
+        return
 
     inputs = collect_status_inputs(swarm, name)
 
     if fmt == "json":
-        payload = build_status_payload(name, swarm, inputs)
-        import json as _json
-
-        typer.echo(_json.dumps(payload, indent=2, default=str))
+        _echo_json(build_status_payload(name, swarm, inputs))
         return
 
     from ..cli.tui import render_status
@@ -331,6 +409,12 @@ def check_status(
         router=router_type(swarm),
         console=_get_console(),
     )
+
+
+def _echo_json(payload: dict) -> None:
+    import json as _json
+
+    typer.echo(_json.dumps(payload, indent=2, default=str))
 
 
 def down_by_name(name: str, yes: bool) -> None:
