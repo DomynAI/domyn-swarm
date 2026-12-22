@@ -3,12 +3,14 @@
 
 from __future__ import annotations
 
+import contextlib
 from datetime import timedelta
 import importlib
+import json
 import logging
 import re
 import sys
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, TextIO
 
 import typer
 from typer.core import TyperGroup
@@ -232,12 +234,55 @@ def launch_up(
             ),
         ),
     ] = False,
+    output: Annotated[
+        str,
+        typer.Option(
+            "--output",
+            "-o",
+            help="Output format: 'text' (default) or 'json'. "
+            "With 'json', stdout has one status object and all other output goes to stderr.",
+            case_sensitive=False,
+        ),
+    ] = "text",
 ):
     """
     Launch a swarm allocation with the given configuration.
     The configuration must be provided as a YAML file.
     """
+    fmt = output.lower()
+    if fmt not in {"text", "json"}:
+        raise typer.BadParameter("--output must be 'text' or 'json'")
+
+    if fmt != "json":
+        _launch_up(config, replicas, skip_preflight, as_json=False, stdout=sys.stdout)
+        return
+
+    stdout = sys.stdout
+    # Rich consoles, log handlers and typer.echo resolve sys.stdout at write time.
+    with contextlib.redirect_stdout(sys.stderr):
+        _launch_up(config, replicas, skip_preflight, as_json=True, stdout=stdout)
+
+
+def _emit_up_json(swarm: DomynLLMSwarmType, *, reused: bool, stdout: TextIO) -> None:
+    """Write the status payload of `swarm`, plus a `reused` flag, to `stdout`."""
+    from domyn_swarm.core.status_report import build_status_payload, collect_status_inputs
+
+    inputs = collect_status_inputs(swarm, swarm.name)
+    payload = {**build_status_payload(swarm.name, swarm, inputs), "reused": reused}
+    stdout.write(json.dumps(payload, indent=2, default=str) + "\n")
+    stdout.flush()
+
+
+def _launch_up(
+    config: typer.FileText,
+    replicas: int | None,
+    skip_preflight: bool,
+    *,
+    as_json: bool,
+    stdout: TextIO,
+) -> None:
     from domyn_swarm.backends.slurm.readiness import SwarmReplicaFailure
+    from domyn_swarm.cli.errors import ExitCode
     from domyn_swarm.config.preflight import check_config_paths
     from domyn_swarm.exceptions import SwarmConfigPathError
 
@@ -262,7 +307,9 @@ def launch_up(
         with swarm_ctx as swarm:
             # Print ONLY the name to stdout so command substitution works if not tty:
             #   SWARM_NAME=$(domyn-swarm up -c config.yaml)
-            if not sys.stdout.isatty():
+            if as_json:
+                _emit_up_json(swarm, reused=False, stdout=stdout)
+            elif not sys.stdout.isatty():
                 typer.echo(swarm.name)
             raise typer.Exit(code=0)
     except KeyboardInterrupt as ki:
@@ -270,6 +317,13 @@ def launch_up(
             _safe_down(swarm_ctx)
             typer.echo("Swarm allocation cancelled by user", err=True)
             raise typer.Abort() from ki
+        if as_json:
+            typer.echo(
+                f"Swarm {swarm_ctx.name} keeps its allocation, but no JSON was written. "
+                f"Stop it with `domyn-swarm down {swarm_ctx.name}`.",
+                err=True,
+            )
+            raise typer.Exit(code=ExitCode.DEPLOY_FAILED) from ki
         typer.echo(f"Waiting for swarm {swarm_ctx.name}…", err=True)
     except SwarmReplicaFailure as srf:
         # Resources were already released by DomynLLMSwarm on startup failure.
