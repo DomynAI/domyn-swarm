@@ -47,6 +47,7 @@ from domyn_swarm.platform.protocols import (
 from ..core.state.state_manager import SwarmStateManager
 
 if TYPE_CHECKING:
+    from domyn_swarm.core.resolve import EnsureResult
     from domyn_swarm.jobs import SwarmJob
 
 logger = setup_logger(__name__, level=logging.INFO)
@@ -278,19 +279,29 @@ class DomynLLMSwarm(BaseModel):
         return self._deployment_cache
 
     def __enter__(self):
-        # Before anything is created on disk. Skipped when re-attaching: a
-        # deployed swarm's resources exist whatever its images look like now.
-        if self.serving_handle is None and self.preflight:
+        # If instantiating from state, the swarm will be already deployed,
+        # so just return self
+        if self.serving_handle is not None:
+            self.ensure_directories()
+            return self
+
+        self._submit()
+        self._await_ready()
+        return self
+
+    def _submit(self) -> None:
+        """Create the deployment and persist its record without waiting for it.
+
+        Leaves the swarm with a serving handle but no ready endpoint. Call
+        :meth:`_await_ready` afterwards.
+        """
+        # Before anything is created on disk.
+        if self.preflight:
             from domyn_swarm.config.preflight import raise_on_path_problems
 
             raise_on_path_problems(self.cfg)
 
         self.ensure_directories()
-
-        # If instantiating from state, the swarm will be already deployed,
-        # so just return self
-        if self.serving_handle is not None:
-            return self
 
         assert self._deployment is not None
 
@@ -302,15 +313,26 @@ class DomynLLMSwarm(BaseModel):
 
         # Record the handle and persist it *before* waiting for readiness. From
         # here on the platform holds real resources, so both this object and the
-        # state DB must know about them -- otherwise a failure below would strand
-        # the allocation with no way for `domyn-swarm down` to find it.
+        # state DB must know about them -- otherwise a failure in the wait would
+        # strand the allocation with no way for `domyn-swarm down` to find it.
         self.serving_handle = handle
         self._persist(self.name)
 
+    def _await_ready(self, *, cleanup_on_failure: bool = True) -> None:
+        """Wait for the serving endpoint, then record the ready handle.
+
+        Works on a swarm that another process submitted and that was adopted
+        from state, because the deployment already holds the handle.
+
+        Args:
+            cleanup_on_failure: Release the allocation when the wait fails. Pass
+                ``False`` for a deployment this process does not own.
+        """
+        assert self._deployment is not None
+
+        timeout_s = self._plan.context(self.swarm_dir, self.cfg.wait_endpoint_s).timeout_s
         try:
-            handle = self._deployment.wait_ready(
-                timeout_s=ctx.timeout_s or self.cfg.wait_endpoint_s
-            )
+            handle = self._deployment.wait_ready(timeout_s=timeout_s or self.cfg.wait_endpoint_s)
 
             # Update the handle and deployment with the ready state
             self.serving_handle = handle
@@ -322,10 +344,9 @@ class DomynLLMSwarm(BaseModel):
         except Exception:
             # KeyboardInterrupt is deliberately not caught: interrupting `up` is a
             # user decision, and the CLI asks whether to cancel or keep waiting.
-            self._cleanup_failed_startup()
+            if cleanup_on_failure:
+                self._cleanup_failed_startup()
             raise
-
-        return self
 
     def _cleanup_failed_startup(self) -> None:
         """Release resources allocated by a startup that did not complete.
@@ -419,6 +440,59 @@ class DomynLLMSwarm(BaseModel):
         if swarm is None:
             raise DomynSwarmError(f"No loaded swarm for selected deployment '{chosen['name']}'")
         return swarm, chosen
+
+    @classmethod
+    def ensure(
+        cls,
+        cfg: DomynLLMSwarmConfig,
+        *,
+        min_ttl: timedelta | None = None,
+        preflight: bool = True,
+        lock_timeout_s: float = 300.0,
+    ) -> EnsureResult:
+        """Return a ready deployment of `cfg`, reusing a live one when it qualifies.
+
+        Live deployments of `cfg.name` are those in phase running, pending or
+        initializing whose expiry has not passed. A ready one with the same
+        fingerprint that expires no earlier than `min_ttl` from now is returned
+        as is. Otherwise a starting one with the same fingerprint that will
+        live long enough is awaited and returned as reused. Starting means
+        pending, initializing, or running but not ready with no failed
+        replicas; a pending Slurm job counts as expiring at `now` plus its
+        Slurm lifetime. A running deployment with a failed replica is never
+        awaited. If none qualifies, a new deployment is submitted and awaited,
+        with cleanup if it fails to start. Older deployments are never torn
+        down.
+
+        Lookup and submission run under the deployment lock of `cfg.name`; the
+        wait for readiness runs after the lock is released. If waiting on
+        another process's deployment fails, the lookup runs once more.
+
+        Args:
+            cfg: Configuration to serve.
+            min_ttl: Minimum remaining lifetime required of the deployment.
+            preflight: Check the configuration's paths before submitting.
+            lock_timeout_s: Seconds to wait for the deployment lock.
+
+        Returns:
+            The ready swarm and whether it existed before this call.
+
+        Raises:
+            ConfigMismatchError: If a live deployment of `cfg.name` has a
+                different serving configuration.
+            MinTtlTooLongError: If `min_ttl` exceeds the Slurm lifetime, the
+                shorter of `time_limit` and the load-balancer `wall_time`.
+                Raised before any lookup.
+            LockTimeoutError: If the deployment lock stays held past
+                `lock_timeout_s`.
+            SwarmReplicaFailure: If a replica fails while waiting for
+                readiness. Other startup errors propagate as well.
+        """
+        from domyn_swarm.core.resolve import ensure_deployment
+
+        return ensure_deployment(
+            cfg, min_ttl=min_ttl, preflight=preflight, lock_timeout_s=lock_timeout_s
+        )
 
     @classmethod
     def from_record(

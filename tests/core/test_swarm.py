@@ -858,6 +858,43 @@ def test_keyboard_interrupt_leaves_teardown_to_the_caller(cfg_stub):
     assert swarm.serving_handle is not None, "handle must survive so the CLI can tear it down"
 
 
+def test_submit_persists_the_record_without_waiting(cfg_stub):
+    swarm = make_swarm(cfg_stub)
+    dep = swarm._deployment  # type: ignore[attr-defined]
+    dep.wait_ready = lambda *a, **k: pytest.fail("_submit must not wait")
+
+    swarm._submit()
+
+    assert FakeStateMgr.saved == 1
+    assert swarm.serving_handle is not None
+    assert swarm.endpoint is None
+
+
+def test_await_ready_without_cleanup_keeps_the_allocation_on_failure(cfg_stub):
+    swarm = make_swarm(cfg_stub)
+    dep = swarm._deployment  # type: ignore[attr-defined]
+    swarm.serving_handle = SimpleNamespace(id="ep", url=None, meta={})
+    dep.wait_ready = lambda *a, **k: (_ for _ in ()).throw(TimeoutError("boom"))
+
+    with pytest.raises(TimeoutError, match="boom"):
+        swarm._await_ready(cleanup_on_failure=False)
+
+    assert dep.down_calls == []
+    assert FakeStateMgr.deleted == 0
+
+
+def test_await_ready_on_an_adopted_swarm_updates_endpoint_and_persists(cfg_stub):
+    swarm = make_swarm(cfg_stub)
+    swarm.serving_handle = ServingHandle(id="ep", url=None, meta={"name": "ep"})
+
+    swarm._await_ready(cleanup_on_failure=False)
+
+    assert swarm.endpoint == "http://ready:9000"
+    assert swarm.serving_handle is not None
+    assert swarm.serving_handle.url == "http://ready:9000"
+    assert FakeStateMgr.saved == 1
+
+
 def test_cleanup_is_idempotent(cfg_stub):
     """Tearing down twice must not issue a second cancel against the platform."""
     swarm = make_swarm(cfg_stub)
