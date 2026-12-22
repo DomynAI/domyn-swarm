@@ -266,21 +266,22 @@ def submitting(monkeypatch, tmp_path, disable_autoupgrade):
 
 @pytest.fixture
 def resolve_logger_for(monkeypatch):
-    import importlib
     import logging
 
     from domyn_swarm.core import resolve
+    from domyn_swarm.helpers.logger import setup_logger
+
+    resolve_logger = logging.getLogger(resolve.__name__)
+    original_handlers = list(resolve_logger.handlers)
 
     def configure(stdout_is_tty: bool) -> None:
-        logging.getLogger(resolve.__name__).handlers.clear()
+        resolve_logger.handlers.clear()
         monkeypatch.setattr(sys.stdout, "isatty", lambda: stdout_is_tty, raising=False)
-        importlib.reload(resolve)
+        setup_logger(resolve.__name__, level=logging.INFO)
 
     yield configure
 
-    monkeypatch.undo()
-    logging.getLogger(resolve.__name__).handlers.clear()
-    importlib.reload(resolve)
+    resolve_logger.handlers[:] = original_handlers
 
 
 @pytest.mark.parametrize("stdout_is_tty", [False, True])
