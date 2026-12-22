@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2025-2026 Domyn
 # SPDX-License-Identifier: Apache-2.0
 
+from datetime import UTC, datetime
 from importlib import resources
 import os
 from pathlib import Path
@@ -324,3 +325,37 @@ class SlurmDriver:
                         return state
 
         return "UNKNOWN"
+
+    def get_job_end_time(self, jobid: int) -> datetime | None:
+        """Return the earliest scheduled end time of a Slurm job in UTC.
+
+        `squeue` prints the end time in the local timezone of the host without
+        an offset, so a naive value is read as local time. An array job prints
+        one line per task; unparseable lines are skipped.
+
+        Args:
+            jobid: Slurm job ID to query.
+
+        Returns:
+            An aware UTC datetime, or `None` if `squeue` reports no usable end
+            time or fails.
+        """
+        try:
+            res = subprocess.run(
+                ["squeue", "-j", str(jobid), "-h", "-o", "%e"],
+                check=False,
+                text=True,
+                capture_output=True,
+            )
+        except Exception:
+            return None
+        if res.returncode != 0:
+            return None
+
+        end_times = []
+        for line in res.stdout.splitlines():
+            try:
+                end_times.append(datetime.fromisoformat(line.strip()).astimezone(UTC))
+            except ValueError:
+                continue
+        return min(end_times, default=None)
