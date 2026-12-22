@@ -19,6 +19,7 @@ class SwarmRecord(Base):
     swarm: Mapped[dict] = mapped_column(JSON, nullable=False)
     cfg: Mapped[dict] = mapped_column(JSON, nullable=False)
     serving_handle: Mapped[dict] = mapped_column(JSON, nullable=False)
+    base_name: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     creation_dt: Mapped[datetime] = mapped_column(
         DateTime(timezone=False),
         server_default=func.current_timestamp(),
