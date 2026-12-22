@@ -147,6 +147,8 @@ add_optional_mount "{{ mount }}"
 {% endfor %}
 {% if is_folder(cfg.model) and path_exists(cfg.model) %}
 MOUNTS=$MOUNTS,{{ cfg.model }}
+{% elif cfg.engine == "llama_cpp" and path_exists(cfg.model) %}
+MOUNTS=$MOUNTS,$(dirname "{{ cfg.model }}")
 {% endif %}
 
 # User-defined extra mounts (from backend.mounts in the YAML config)

@@ -1,0 +1,14 @@
+Bootstrap: docker
+From: ghcr.io/ggml-org/llama.cpp:server-cuda
+
+%post
+    set -eux
+    apt-get update
+    apt-get install -y --no-install-recommends python3
+    rm -rf /var/lib/apt/lists/*
+
+%environment
+    export PATH=/app:$PATH
+
+%runscript
+    exec llama-server "$@"

@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import jinja2
+import pytest
 
 from domyn_swarm.config.router import NginxRouter
 from domyn_swarm.config.slurm import GpuExporterConfig
@@ -12,10 +13,20 @@ from domyn_swarm.config.slurm import GpuExporterConfig
 TPL_DIR = Path("src/domyn_swarm/templates")
 
 
-def _cfg(gpu_enabled, kind="nvidia_smi", requeue=True, mem_per_cpu=None, request_memory=True):
+def _cfg(
+    gpu_enabled,
+    kind="nvidia_smi",
+    requeue=True,
+    mem_per_cpu=None,
+    request_memory=True,
+    serve_template="serve/vllm.sh.j2",
+    model="m",
+    args="",
+    monitoring=True,
+):
     """Build a minimal config-like object exposing the real GpuExporterConfig methods."""
     gx = GpuExporterConfig(enabled=gpu_enabled, kind=kind)
-    mon = SimpleNamespace(enabled=True, mode="binary", gpu_exporter=gx)
+    mon = SimpleNamespace(enabled=monitoring, mode="binary", gpu_exporter=gx)
     ep = SimpleNamespace(port=9000, monitoring=mon, ray_port=6379, router=NginxRouter())
     backend = SimpleNamespace(
         endpoint=ep,
@@ -41,8 +52,9 @@ def _cfg(gpu_enabled, kind="nvidia_smi", requeue=True, mem_per_cpu=None, request
         replicas_per_node=4,
         cpus_per_task=8,
         image="vllm.sif",
-        model="m",
-        args="",
+        model=model,
+        serve_template=serve_template,
+        args=args,
         port=9000,
         env={"HF_HOME": "/hf"},
         mail_user=None,
@@ -134,3 +146,45 @@ def test_no_memory_directive_when_request_memory_is_off():
     """MN5 rejects any job that names a memory amount, even `--mem=0`."""
     out = _render(_cfg(False, request_memory=False))
     assert "#SBATCH --mem" not in out
+
+
+def _llama_cpp_cfg(**overrides):
+    fields = {"serve_template": "serve/llama_cpp.sh.j2", "model": "/models/m.gguf", **overrides}
+    return _cfg(False, **fields)
+
+
+def test_llama_cpp_launches_llama_server_without_tensor_parallelism():
+    out = _render(_llama_cpp_cfg(args="-c 8192 -np 4"))
+
+    assert "llama-server -m /models/m.gguf --host 0.0.0.0" in out
+    assert "-c 8192 -np 4" in out
+    assert "--port $port" in out
+    assert "vllm serve" not in out
+    assert "--tensor-parallel-size" not in out
+
+
+def test_watchdog_wraps_llama_server_when_enabled():
+    cfg = _llama_cpp_cfg()
+    cfg.watchdog = SimpleNamespace(enabled=True)
+
+    out = _render(cfg)
+
+    assert out.index("python3 /opt/watchdog.py") < out.index("llama-server -m")
+
+
+def test_llama_cpp_api_key_is_passed_through_the_environment():
+    out = _render(_llama_cpp_cfg())
+
+    key_check = out.index("if [[ -n $VLLM_API_KEY ]]; then")
+    export = out.index('export "${DSWARM_CONTAINER_RUNTIME^^}ENV_LLAMA_ARG_API_KEY=$VLLM_API_KEY"')
+    assert key_check < export < out.index("llama-server -m")
+    assert "--api-key" not in out
+
+
+@pytest.mark.parametrize(
+    ("monitoring", "args", "count"),
+    [(True, "", 1), (False, "", 0), (True, "--metrics", 1)],
+)
+def test_llama_cpp_metrics_flag_follows_monitoring(monitoring, args, count):
+    out = _render(_llama_cpp_cfg(monitoring=monitoring, args=args))
+    assert out.count("--metrics") == count

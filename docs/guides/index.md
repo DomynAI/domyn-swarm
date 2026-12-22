@@ -6,6 +6,7 @@ Each guide covers one task. Read the guide that matches your task.
 
 - [Running on Slurm](slurm.md): Singularity images, bind mounts, modules, and node selection
 - [Load balancing and routers](load-balancing.md): Router selection, configuration, and session IDs
+- [Serving with llama.cpp](llama-cpp.md): GGUF models, replica sizing, and images
 - [Running on Lepton](lepton.md): Endpoints, job configuration, secrets, and platform differences
 
 ## Running work
@@ -36,6 +37,7 @@ For *why* things are built this way rather than how to use them, see
 
 slurm
 load-balancing
+llama-cpp
 lepton
 submitting-jobs
 checkpointing

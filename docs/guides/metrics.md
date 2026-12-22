@@ -70,6 +70,10 @@ defaults.
 | `ray` | each node's Ray metrics port | only with `ray_metrics.enabled` |
 | `router` | the router's metrics endpoint | only when a router other than Nginx is enabled. See [Load balancing and routers](load-balancing.md#monitoring) |
 
+With `engine: llama_cpp`, the `vllm` job scrapes `llama-server` replicas, whose
+metrics are named `llamacpp:*`. The bundled dashboard shows only vLLM metrics.
+See [Serving with llama.cpp](llama-cpp.md#metrics).
+
 Slurm determines each replica host and port after placement. Each replica writes
 a `replica-<id>.head` file in the swarm serving directory. The load-balancer
   supervisor uses these files for Nginx upstreams and Prometheus targets. A new

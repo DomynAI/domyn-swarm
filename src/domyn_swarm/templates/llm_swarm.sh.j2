@@ -29,7 +29,7 @@ function start_vllm_replica() {
      bash -lc 'nvidia-smi --query-gpu=uuid --format=csv,noheader \
        > "{{ swarm_directory }}/serving/gpu-owner-'"$global_id"'.txt"' 2>/dev/null || true
 {% endif %}
-{% include "serve/" ~ cfg.backend.endpoint.router.serve_engine ~ ".sh.j2" +%}
+{% include cfg.serve_template +%}
 }
 
 function wait_for_vllm_ready() {

@@ -81,6 +81,8 @@ Practical notes:
 - The same directory holds recipes for the optional routers: `vllm-router.def`,
   `ramjet.def`, and `vllm-dynamo.def`. See
   [Load balancing and routers](load-balancing.md).
+- `llama-cpp.def` builds an image for `engine: llama_cpp` replicas. See
+  [Serving with llama.cpp](llama-cpp.md).
 
 ### AMD GPUs
 
@@ -318,6 +320,9 @@ selection. A custom template must support Ray when the deployment requires it.
 Ray mode does not support the Dynamo router. Configuration validation rejects
 `router.type: dynamo` for a swarm that requires Ray. The other routers use one
 upstream per replica at the address of its Ray head.
+
+Replicas larger than one node require vLLM. With `engine: llama_cpp`,
+configuration validation rejects `gpus_per_replica > gpus_per_node`.
 
 ## Node selection and limits
 

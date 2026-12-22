@@ -4,7 +4,7 @@
 """Load-balancer router selection for the Slurm endpoint."""
 
 import json
-from typing import Annotated, ClassVar, Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
@@ -18,8 +18,6 @@ _EnvName = Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 class _RouterBase(BaseModel):
     """Fields and hooks shared by every router."""
-
-    serve_engine: ClassVar[str] = "vllm"
 
     def metrics_target(self) -> tuple[str, str] | None:
         """Return the `(address, path)` Prometheus scrapes, or `None` without metrics."""
@@ -137,8 +135,6 @@ class RamjetRouter(_ExternalRouter):
 
 class DynamoRouter(_RouterBase):
     """The NVIDIA Dynamo frontend, which also switches replicas to Dynamo workers."""
-
-    serve_engine: ClassVar[str] = "dynamo"
 
     type: Literal["dynamo"] = Field(
         default="dynamo",

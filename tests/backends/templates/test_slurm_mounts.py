@@ -183,3 +183,34 @@ def test_system_mounts_resolved_from_defaults_file(monkeypatch, tmp_path):
 def test_relative_system_mount_source_rejected():
     with pytest.raises(ValueError):
         _slurm_config(system_mounts=["relative/path"])
+
+
+def _model_cfg(model: Path, **extra):
+    from domyn_swarm.config.swarm import DomynLLMSwarmConfig
+
+    return DomynLLMSwarmConfig(
+        name="m",
+        image="/path/to/server.sif",
+        model=str(model),
+        gpus_per_replica=1,
+        backend=_slurm_config().model_dump(),
+        **extra,
+    )
+
+
+def test_llama_cpp_mounts_the_gguf_directory_and_launches_llama_server(tmp_path):
+    gguf = tmp_path / "m-q4_k_m.gguf"
+    gguf.touch()
+
+    rendered = _render_template(_model_cfg(gguf, engine="llama_cpp"))
+
+    assert f'MOUNTS=$MOUNTS,$(dirname "{gguf}")' in rendered
+    assert f"llama-server -m {gguf} --host 0.0.0.0" in rendered
+
+
+def test_vllm_folder_model_mount_is_unchanged(tmp_path):
+    rendered = _render_template(_model_cfg(tmp_path))
+
+    assert f"MOUNTS=$MOUNTS,{tmp_path}\n" in rendered
+    assert "dirname" not in rendered
+    assert f"vllm serve {tmp_path}" in rendered

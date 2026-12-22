@@ -55,6 +55,7 @@ def _cfg(requires_ray: bool):
         cpus_per_task=8,
         image="vllm.sif",
         model="m",
+        serve_template="serve/vllm.sh.j2",
         args="",
         port=9000,
         env={"HF_HOME": "/hf"},

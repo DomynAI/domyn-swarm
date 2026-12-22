@@ -10,6 +10,8 @@ A router behind Nginx can send later turns to the replica that holds the
 conversation's KV cache. Domyn Swarm supports three routers: vllm-router, NVIDIA
 Dynamo, and ramjet. Select one router per swarm in `backend.endpoint.router`.
 Routers are available only on the Slurm backend.
+With `engine: llama_cpp`, only Nginx is supported. See
+[Serving with llama.cpp](llama-cpp.md).
 
 ## How requests flow
 
@@ -53,8 +55,8 @@ on that node also need their own ports.
 
 ### API key
 
-With `type: nginx`, each vLLM replica checks the API key, and Nginx forwards the
-`Authorization` header unchanged.
+With `type: nginx`, each replica checks the API key, and Nginx forwards the
+`Authorization` header unchanged. This applies to vLLM and llama.cpp replicas.
 
 With any other router, Nginx checks the API key itself:
 

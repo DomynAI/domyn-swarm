@@ -4,7 +4,7 @@
 import io
 import math
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import (
     BaseModel,
@@ -38,9 +38,18 @@ class DomynLLMSwarmConfig(BaseModel):
     # model / revision --------------------------------------------------------
     model: str = Field(
         description=(
-            "Hugging Face model ID or local path. Passed verbatim to `vllm serve`; "
-            "must resolve to a local directory or an offline Hugging Face model in "
-            "`HF_HOME`."
+            "Model to serve. With `engine: vllm`, a Hugging Face model ID or local path "
+            "passed verbatim to `vllm serve`; it must resolve to a local directory or an "
+            "offline Hugging Face model in `HF_HOME`. With `engine: llama_cpp`, the path "
+            "to a `.gguf` file, or to the first shard of a split model."
+        ),
+    )
+    engine: Literal["vllm", "llama_cpp"] = Field(
+        default="vllm",
+        description=(
+            "Server that runs each replica: `vllm` (`vllm serve`) or `llama_cpp` "
+            "(`llama-server`). `llama_cpp` runs only on Slurm with the nginx router, "
+            "and each replica must fit on one node."
         ),
     )
     name: Annotated[
@@ -55,32 +64,36 @@ class DomynLLMSwarmConfig(BaseModel):
     )
     revision: str | None = Field(
         default=None,
-        description="Git tag or commit for the model, when loading it from Hugging Face.",
+        description=(
+            "Git tag or commit for the model, when vLLM loads it from Hugging Face. "
+            "Not allowed with `engine: llama_cpp`."
+        ),
     )
 
     # resources ---------------------------------------------------------------
     replicas: int = Field(
         default=1,
-        description=("How many independent vLLM clusters to launch. Useful for A/B tests."),
+        description="Number of independent server replicas behind the load balancer.",
     )
     gpus_per_replica: int = Field(
         default=4,
-        description=("How many GPUs each replica uses. Also sets vLLM's `--tensor-parallel-size`."),
+        description=(
+            "How many GPUs each replica uses. With `engine: vllm`, also sets "
+            "`--tensor-parallel-size`; llama.cpp splits the model's layers across them."
+        ),
     )
 
     gpus_per_node: int = Field(
-        description="Number of GPUs per node (vLLM)",
+        description="Number of GPUs per node",
         default=4,
         ge=1,
     )
     replicas_per_node: int | None = Field(
-        description="Number of model replicas per node (vLLM)", default=None
+        description="Number of model replicas per node", default=None
     )
-    nodes: int | None = Field(
-        description="Number of nodes to use for the swarm (vLLM)", default=None
-    )
+    nodes: int | None = Field(description="Number of nodes to use for the swarm", default=None)
     cpus_per_task: int | None = Field(
-        description="Number of CPUs per task (vLLM)",
+        description="Number of CPUs per task",
         ge=1,
         default=None,
     )
@@ -104,16 +117,17 @@ class DomynLLMSwarmConfig(BaseModel):
     image: str | utils.EnvPath = Field(
         default_factory=default_for("image"),
         description=(
-            "Container image for the vLLM replicas: a path to a Singularity image "
-            "on the Slurm backend, or a Docker image on Lepton."
+            "Container image for the replicas, providing the server `engine` selects: "
+            "a path to a Singularity image on the Slurm backend, or a Docker image on Lepton."
         ),
     )
 
     args: str = Field(
         default="",
         description=(
-            "Extra CLI flags passed verbatim to `python -m vllm.entrypoints.openai.api_server`, "
-            "or to `dynamo.vllm` with the Dynamo router."
+            "Extra CLI flags passed verbatim to the replica server: `vllm serve`, "
+            "`dynamo.vllm` with the Dynamo router, or `llama-server` with "
+            "`engine: llama_cpp`."
         ),
     )
     port: int = Field(
@@ -139,7 +153,7 @@ class DomynLLMSwarmConfig(BaseModel):
     watchdog: WatchdogConfig = Field(
         default_factory=WatchdogConfig,
         description=(
-            "Watchdog settings governing how the spawned vLLM replicas are monitored and restarted."
+            "Watchdog settings governing how the spawned replicas are monitored and restarted."
         ),
     )
 
@@ -340,6 +354,41 @@ class DomynLLMSwarmConfig(BaseModel):
                 "flags --dyn-tool-call-parser and --dyn-reasoning-parser instead"
             )
         return self
+
+    @model_validator(mode="after")
+    def _reject_unsupported_llama_cpp(self) -> "DomynLLMSwarmConfig":
+        from domyn_swarm.config.slurm import SlurmConfig
+
+        if self.engine != "llama_cpp":
+            return self
+        be = self.backend
+        if not isinstance(be, SlurmConfig):
+            raise ValueError("engine `llama_cpp` runs only on the Slurm backend")
+        router_type = be.endpoint.router.type
+        if router_type != "nginx":
+            raise ValueError(
+                f"engine `llama_cpp` supports only the nginx router, not `{router_type}`"
+            )
+        if self.gpus_per_replica > self.gpus_per_node:
+            raise ValueError(
+                "engine `llama_cpp` needs each replica on one node: "
+                "gpus_per_replica must not exceed gpus_per_node"
+            )
+        if not self.model.lower().endswith(".gguf"):
+            raise ValueError("engine `llama_cpp` serves a `.gguf` file; set `model` to its path")
+        if self.revision is not None:
+            raise ValueError("`revision` does not apply to engine `llama_cpp`")
+        return self
+
+    @property
+    def serve_template(self) -> str:
+        """Return the Slurm template partial that launches one replica."""
+        from domyn_swarm.config.slurm import SlurmConfig
+
+        be = self.backend
+        if isinstance(be, SlurmConfig) and be.endpoint.router.type == "dynamo":
+            return "serve/dynamo.sh.j2"
+        return f"serve/{self.engine}.sh.j2"
 
 
 def _load_swarm_config(

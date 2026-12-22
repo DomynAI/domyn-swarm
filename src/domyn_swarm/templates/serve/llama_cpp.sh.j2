@@ -1,0 +1,15 @@
+{# llama-server ignores VLLM_API_KEY; an env var keeps the key out of argv. #}
+  if [[ -n $VLLM_API_KEY ]]; then
+    export "${DSWARM_CONTAINER_RUNTIME^^}ENV_LLAMA_ARG_API_KEY=$VLLM_API_KEY"
+  fi
+  srun --export=ALL -n1 -N1 -w $node --gres=gpu:{{ cfg.gpus_per_replica }} \
+     --cpus-per-task={{ cfg.cpus_per_task }} \
+     {{ numa_prefix }}"$DSWARM_CONTAINER_RUNTIME" exec --bind $MOUNTS {{ cfg.backend.container_gpu_args() }} --writable-tmpfs "$VLLM_IMAGE" \
+{% include "serve/_watchdog.sh.j2" %}
+     llama-server -m {{ cfg.model }} --host 0.0.0.0 \
+{% if cfg.backend.endpoint.monitoring.enabled and '--metrics' not in cfg.args %}
+     --metrics \
+{% endif %}
+     {{ cfg.args }} \
+     --port $port \
+     >> "$log_dir/vllm.log" 2>&1 &

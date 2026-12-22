@@ -36,7 +36,6 @@ def _swarm_payload(*, gpus_per_replica, gpus_per_node, router):
 def test_endpoint_router_defaults_to_nginx():
     ep = SlurmEndpointConfig(nginx_image="/x/nginx.sif")
     assert ep.router.type == "nginx"
-    assert ep.router.serve_engine == "vllm"
 
 
 def test_old_endpoint_payload_without_router_loads_as_nginx():

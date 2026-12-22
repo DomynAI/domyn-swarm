@@ -216,3 +216,97 @@ def test_mem_per_cpu_requires_request_memory():
             backend_extra={"request_memory": False},
             mem_per_cpu="8G",
         )
+
+
+def _llama_cpp_cfg(*, router=None, **extra):
+    endpoint = {"nginx_image": "nginx.sif"}
+    if router:
+        endpoint["router"] = router
+    fields = {
+        "engine": "llama_cpp",
+        "model": "/models/m-q4_k_m.gguf",
+        "gpus_per_replica": 1,
+        "gpus_per_node": 4,
+        "replicas": 8,
+        "backend_extra": {"endpoint": endpoint},
+        **extra,
+    }
+    return _cfg(**fields)
+
+
+def test_engine_defaults_to_vllm():
+    cfg = _cfg(gpus_per_replica=1, gpus_per_node=4, replicas=2)
+    assert cfg.engine == "vllm"
+    assert cfg.serve_template == "serve/vllm.sh.j2"
+
+
+def test_dynamo_router_selects_dynamo_serve_template():
+    cfg = _cfg(
+        gpus_per_replica=1,
+        gpus_per_node=4,
+        replicas=2,
+        backend_extra={"endpoint": {"nginx_image": "nginx.sif", "router": {"type": "dynamo"}}},
+    )
+    assert cfg.serve_template == "serve/dynamo.sh.j2"
+
+
+def test_llama_cpp_replicas_spread_over_nodes_without_ray():
+    cfg = _llama_cpp_cfg()
+    assert cfg.serve_template == "serve/llama_cpp.sh.j2"
+    assert cfg.replicas_per_node == 4
+    assert cfg.nodes == 2
+    assert cfg.backend.requires_ray is False
+    assert cfg.backend.template_path.name == "llm_swarm.sh.j2"
+
+
+def test_llama_cpp_accepts_upper_case_gguf_suffix():
+    assert _llama_cpp_cfg(model="/models/M.GGUF").model == "/models/M.GGUF"
+
+
+@pytest.mark.parametrize(
+    "router",
+    [
+        {"type": "vllm-router", "binary": "vllm-router"},
+        {"type": "ramjet", "binary": "ramjet"},
+        {"type": "dynamo"},
+    ],
+)
+def test_llama_cpp_rejects_routers_other_than_nginx(router):
+    with pytest.raises(ValidationError, match="supports only the nginx router"):
+        _llama_cpp_cfg(router=router)
+
+
+def test_llama_cpp_rejects_replicas_spanning_nodes():
+    with pytest.raises(ValidationError, match="each replica on one node"):
+        _llama_cpp_cfg(gpus_per_replica=8, replicas=1)
+
+
+def test_llama_cpp_rejects_non_gguf_model():
+    with pytest.raises(ValidationError, match=r"serves a `\.gguf` file"):
+        _llama_cpp_cfg(model="org/model")
+
+
+def test_llama_cpp_rejects_revision():
+    with pytest.raises(ValidationError, match="`revision` does not apply"):
+        _llama_cpp_cfg(revision="main")
+
+
+def test_llama_cpp_rejects_lepton():
+    with pytest.raises(ValidationError, match="runs only on the Slurm backend"):
+        DomynLLMSwarmConfig.model_validate(
+            {
+                "name": "s",
+                "engine": "llama_cpp",
+                "model": "/models/m.gguf",
+                "image": "ghcr.io/ggml-org/llama.cpp:server-cuda",
+                "gpus_per_replica": 1,
+                "gpus_per_node": 1,
+                "backend": {"type": "lepton", "workspace_id": "ws"},
+            }
+        )
+
+
+def test_engine_round_trips_through_persist_and_read(tmp_path):
+    path = tmp_path / "swarm.yaml"
+    _llama_cpp_cfg().persist(path)
+    assert DomynLLMSwarmConfig.read(str(path)).engine == "llama_cpp"
