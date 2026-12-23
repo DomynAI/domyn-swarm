@@ -11,6 +11,38 @@ from domyn_swarm.config.plan import DeploymentPlan
 from domyn_swarm.config.swarm import DomynLLMSwarmConfig
 from domyn_swarm.utils.imports import _require_lepton
 
+# Upstream llama.cpp images keep the binary in /app, which is not on PATH.
+_LLAMA_SERVER_LAUNCHER = 'exec "$(command -v llama-server || echo /app/llama-server)" "$@"'
+
+
+def _serving_command(cfg: DomynLLMSwarmConfig) -> list[str]:
+    if cfg.engine == "llama_cpp":
+        return [
+            "sh",
+            "-c",
+            _LLAMA_SERVER_LAUNCHER,
+            "llama-server",
+            "-m",
+            cfg.model,
+            "--host",
+            "0.0.0.0",
+            "--port",
+            str(cfg.port),
+            *cfg.args.split(),
+        ]
+    return [
+        "vllm",
+        "serve",
+        cfg.model,
+        "--host",
+        "0.0.0.0",
+        "--port",
+        str(cfg.port),
+        "--tensor-parallel-size",
+        str(cfg.gpus_per_replica),
+        *cfg.args.split(),
+    ]
+
 
 def build_plan(cfg: DomynLLMSwarmConfig) -> DeploymentPlan:
     """Assemble the Lepton deployment plan."""
@@ -45,18 +77,7 @@ def build_plan(cfg: DomynLLMSwarmConfig) -> DeploymentPlan:
     )
     serving_container = LeptonContainer(
         image=str(cfg.image) if cfg.image else backend.endpoint.image,
-        command=[
-            "vllm",
-            "serve",
-            cfg.model,
-            "--host",
-            "0.0.0.0",
-            "--port",
-            str(cfg.port),
-            "--tensor-parallel-size",
-            str(cfg.gpus_per_replica),
-            *cfg.args.split(),
-        ],
+        command=_serving_command(cfg),
     )
     serving_spec = LeptonDeploymentUserSpec(
         container=serving_container,

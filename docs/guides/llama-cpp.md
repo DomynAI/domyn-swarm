@@ -5,10 +5,13 @@ With `engine: llama_cpp`, each replica runs `llama-server` from
 serve GGUF models, such as quantized checkpoints. vLLM stays the default
 engine.
 
-llama.cpp replicas run only on Slurm, behind the Nginx router, and each replica
-must fit on one node.
+On Slurm, llama.cpp replicas run behind the Nginx router, and each replica must
+fit on one node. On Lepton, see
+[Running on Lepton](lepton.md#serving-gguf-models-with-llamacpp).
 
 ## Configuration
+
+The example below runs on Slurm.
 
 ```yaml
 name: gguf-swarm
@@ -82,9 +85,12 @@ Replicas use the same API key as vLLM replicas. See
 environment variable rather than on the command line, where `ps` and Slurm
 accounting would show it. `/health` stays open without a key.
 
+On Lepton, the endpoint checks the token, and replicas run without a key.
+
 ## Container image
 
-Build the image from the recipe in
+On Lepton, use a Docker image such as `ghcr.io/ggml-org/llama.cpp:server-cuda`
+directly. On Slurm, build a Singularity image from the recipe in
 [`examples/singularity_images/`](https://github.com/DomynAI/domyn-swarm/tree/main/examples/singularity_images):
 
 ```bash
@@ -125,8 +131,8 @@ visible, such as on login nodes and during container builds.
 
 ## Metrics
 
-With monitoring enabled, Domyn Swarm adds `--metrics`, and Prometheus scrapes
-each replica under the `vllm` job, as it does for vLLM. llama.cpp names its
+With monitoring enabled on Slurm, Domyn Swarm adds `--metrics`, and Prometheus
+scrapes each replica under the `vllm` job, as it does for vLLM. llama.cpp names its
 metrics `llamacpp:*`, so the bundled dashboard's replica panels stay empty. The
 Nginx and GPU panels work. There is no bundled llama.cpp dashboard.
 
@@ -140,7 +146,8 @@ file name vLLM replicas use. See [Log locations](monitoring.md#log-locations).
 
 ## Limits
 
-- Slurm only. Lepton is not supported yet.
-- Nginx only. Configuration validation rejects vllm-router, ramjet and Dynamo.
-- A replica cannot span nodes: `gpus_per_replica` must not exceed
+- On Slurm, Nginx only. Configuration validation rejects vllm-router, ramjet
+  and Dynamo.
+- A replica cannot span nodes. On Slurm, `gpus_per_replica` must not exceed
   `gpus_per_node`.
+- On Lepton, the top-level `image` must be set.

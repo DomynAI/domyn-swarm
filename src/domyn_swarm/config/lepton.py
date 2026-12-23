@@ -44,7 +44,8 @@ class LeptonEndpointConfig(BaseModel):
     image: str = Field(
         default="vllm/vllm-openai:latest",
         description=(
-            "Container image running the serving endpoint, i.e. a vLLM OpenAI-compatible server."
+            "Container image running the vLLM serving endpoint. The top-level `image` "
+            "takes precedence when set. `engine: llama_cpp` requires the top-level `image`."
         ),
     )
     allowed_dedicated_node_groups: list[str] | None = Field(

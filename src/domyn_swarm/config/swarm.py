@@ -48,8 +48,8 @@ class DomynLLMSwarmConfig(BaseModel):
         default="vllm",
         description=(
             "Server that runs each replica: `vllm` (`vllm serve`) or `llama_cpp` "
-            "(`llama-server`). `llama_cpp` runs only on Slurm with the nginx router, "
-            "and each replica must fit on one node."
+            "(`llama-server`). On Slurm, `llama_cpp` needs the nginx router and replicas "
+            "that fit on one node. On Lepton, it needs `image` set to a llama.cpp image."
         ),
     )
     name: Annotated[
@@ -357,23 +357,27 @@ class DomynLLMSwarmConfig(BaseModel):
 
     @model_validator(mode="after")
     def _reject_unsupported_llama_cpp(self) -> "DomynLLMSwarmConfig":
+        from domyn_swarm.config.lepton import LeptonConfig
         from domyn_swarm.config.slurm import SlurmConfig
 
         if self.engine != "llama_cpp":
             return self
         be = self.backend
-        if not isinstance(be, SlurmConfig):
-            raise ValueError("engine `llama_cpp` runs only on the Slurm backend")
-        router_type = be.endpoint.router.type
-        if router_type != "nginx":
-            raise ValueError(
-                f"engine `llama_cpp` supports only the nginx router, not `{router_type}`"
-            )
-        if self.gpus_per_replica > self.gpus_per_node:
-            raise ValueError(
-                "engine `llama_cpp` needs each replica on one node: "
-                "gpus_per_replica must not exceed gpus_per_node"
-            )
+        if isinstance(be, SlurmConfig):
+            router_type = be.endpoint.router.type
+            if router_type != "nginx":
+                raise ValueError(
+                    f"engine `llama_cpp` supports only the nginx router, not `{router_type}`"
+                )
+            if self.gpus_per_replica > self.gpus_per_node:
+                raise ValueError(
+                    "engine `llama_cpp` needs each replica on one node: "
+                    "gpus_per_replica must not exceed gpus_per_node"
+                )
+        # `image` overrides `endpoint.image` and falls back to defaults.yaml,
+        # so only an `image` set in this config is known to be a llama.cpp image.
+        if isinstance(be, LeptonConfig) and "image" not in self.model_fields_set:
+            raise ValueError("engine `llama_cpp` on Lepton needs `image` set to a llama.cpp image")
         if not self.model.lower().endswith(".gguf"):
             raise ValueError("engine `llama_cpp` serves a `.gguf` file; set `model` to its path")
         if self.revision is not None:

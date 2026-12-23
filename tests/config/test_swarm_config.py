@@ -291,19 +291,55 @@ def test_llama_cpp_rejects_revision():
         _llama_cpp_cfg(revision="main")
 
 
-def test_llama_cpp_rejects_lepton():
-    with pytest.raises(ValidationError, match="runs only on the Slurm backend"):
-        DomynLLMSwarmConfig.model_validate(
+def _lepton_llama_cpp_cfg(monkeypatch, tmp_path, *, endpoint=None, **extra):
+    """Validate a Lepton llama.cpp config whose defaults.yaml provides a vLLM image."""
+    from domyn_swarm.config import defaults as defaults_mod
+
+    defaults_file = tmp_path / "defaults.yaml"
+    defaults_file.write_text("image: vllm/vllm-openai:latest\n")
+    monkeypatch.setenv("DOMYN_SWARM_DEFAULTS", str(defaults_file))
+    defaults_mod.reload_defaults_cache()
+    backend = {"type": "lepton", "workspace_id": "ws"}
+    if endpoint:
+        backend["endpoint"] = endpoint
+    try:
+        return DomynLLMSwarmConfig.model_validate(
             {
                 "name": "s",
                 "engine": "llama_cpp",
                 "model": "/models/m.gguf",
-                "image": "ghcr.io/ggml-org/llama.cpp:server-cuda",
                 "gpus_per_replica": 1,
-                "gpus_per_node": 1,
-                "backend": {"type": "lepton", "workspace_id": "ws"},
+                "backend": backend,
+                **extra,
             }
         )
+    finally:
+        defaults_mod.reload_defaults_cache()
+
+
+@pytest.mark.parametrize("endpoint", [None, {"image": "ghcr.io/ggml-org/llama.cpp:server-cuda"}])
+def test_llama_cpp_on_lepton_rejects_an_image_it_did_not_set(monkeypatch, tmp_path, endpoint):
+    """`image` from defaults.yaml overrides `endpoint.image`, so neither is a llama.cpp image."""
+    with pytest.raises(ValidationError, match=r"needs `image` set to a llama\.cpp image"):
+        _lepton_llama_cpp_cfg(monkeypatch, tmp_path, endpoint=endpoint)
+
+
+def test_llama_cpp_on_lepton_accepts_an_explicit_image(monkeypatch, tmp_path):
+    cfg = _lepton_llama_cpp_cfg(
+        monkeypatch, tmp_path, image="ghcr.io/ggml-org/llama.cpp:server-cuda"
+    )
+    assert cfg.engine == "llama_cpp"
+    assert cfg.image == "ghcr.io/ggml-org/llama.cpp:server-cuda"
+
+
+def test_llama_cpp_on_lepton_skips_the_slurm_node_rule(monkeypatch, tmp_path):
+    cfg = _lepton_llama_cpp_cfg(
+        monkeypatch,
+        tmp_path,
+        image="ghcr.io/ggml-org/llama.cpp:server-cuda",
+        gpus_per_replica=8,
+    )
+    assert cfg.gpus_per_replica == 8
 
 
 def test_engine_round_trips_through_persist_and_read(tmp_path):

@@ -60,6 +60,47 @@ backend:
 Private registries are handled by `image_pull_secrets` on the endpoint or job
 section.
 
+## Serving GGUF models with llama.cpp
+
+With `engine: llama_cpp`, the endpoint runs `llama-server` instead of vLLM.
+[Serving with llama.cpp](llama-cpp.md) covers the engine; this section covers
+what differs on Lepton.
+
+```yaml
+name: gguf-swarm
+engine: llama_cpp
+model: /mnt/lepton-shared-fs/models/model-q4_k_m.gguf
+image: ghcr.io/ggml-org/llama.cpp:server-cuda
+replicas: 4
+args: "-c 65536 -np 4"
+backend:
+  type: lepton
+  workspace_id: workspace_id
+  endpoint:
+    allowed_dedicated_node_groups:
+      - nodegroup-xx
+    resource_shape: gpu.1xh200
+  job:
+    allowed_dedicated_node_groups:
+      - nodegroup-xx
+    image: igeniusai/domyn-swarm:latest
+```
+
+- Set the top-level `image` to a llama.cpp image. `backend.endpoint.image` is
+  not enough: when the top-level `image` is unset, it comes from
+  `defaults.yaml` and takes precedence over `endpoint.image`. Validation
+  therefore rejects a llama.cpp swarm on Lepton without `image` in its
+  configuration.
+- `llama-server` uses every GPU of the resource shape. Choose the shape for
+  the GPUs one replica needs, such as `gpu.1xh200`. The default shape has
+  eight GPUs.
+- `model` is a path inside the container. The shared filesystem is mounted
+  at `/mnt/lepton-shared-fs` by default.
+- The image needs `llama-server` on `PATH` or at `/app/llama-server`, where
+  the upstream images keep it. It does not need Python: the watchdog runs
+  only on Slurm.
+- The Lepton endpoint checks the API token, so replicas run without a key.
+
 ## Differences from Slurm
 
 Worth knowing before you port a Slurm config across:
